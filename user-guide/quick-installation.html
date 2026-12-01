@@ -329,8 +329,16 @@ python<span class="w"> </span>run.py<span class="w"> </span>prod
 </pre></div>
 </div>
 </section>
+<section id="load-the-jenkins-docs">
+<h2>8. Load the Jenkins docs<a class="headerlink" href="#load-the-jenkins-docs" title="Link to this heading">¶</a></h2>
+<p>The vector db starts empty, so until you load some data the chatbot answers without the Jenkins documentation. With the backend running, execute:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>docker<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>fastapi_backend<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>data.manager<span class="w"> </span>--sources<span class="w"> </span>jenkins_docs
+</pre></div>
+</div>
+<p>This takes a while (around 45 minutes on a laptop), let it finish before using the chatbot. To load other sources like plugin docs or Discourse topics, see <a class="reference internal" href="configuration.html"><span class="std std-doc">Configuration</span></a>.</p>
+</section>
 <section id="restart-jenkins">
-<h2>8. Restart Jenkins<a class="headerlink" href="#restart-jenkins" title="Link to this heading">¶</a></h2>
+<h2>9. Restart Jenkins<a class="headerlink" href="#restart-jenkins" title="Link to this heading">¶</a></h2>
 <p>Now restart Jenkins, you should be able to see the button to open chatbot panel at the bottom right of the screen.</p>
 <p><img alt="Open panel button" src="../_static/images/ai-chatbot-button.png" /></p>
 </section>
@@ -399,7 +407,8 @@ python<span class="w"> </span>run.py<span class="w"> </span>prod
 <li><a class="reference internal" href="#configure-environment-file">5. Configure environment file</a></li>
 <li><a class="reference internal" href="#setup-in-jenkins">6. Setup in Jenkins</a></li>
 <li><a class="reference internal" href="#run-the-project">7. Run the project</a></li>
-<li><a class="reference internal" href="#restart-jenkins">8. Restart Jenkins</a></li>
+<li><a class="reference internal" href="#load-the-jenkins-docs">8. Load the Jenkins docs</a></li>
+<li><a class="reference internal" href="#restart-jenkins">9. Restart Jenkins</a></li>
 </ul>
 </li>
 </ul>
