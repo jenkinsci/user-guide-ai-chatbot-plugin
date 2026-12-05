@@ -1,0 +1,111 @@
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.memory import MemorySaver
+from langgraph.graph import END, START, MessagesState, StateGraph
+
+from agent.history import Rollback, apply_history_options, find_rollback_point
+
+CHAT_ID = 7
+
+
+def build_app(checkpointer: MemorySaver):
+    def echo(state: MessagesState) -> dict:
+        return {"messages": [AIMessage(f"echo: {state['messages'][-1].content}")]}
+
+    graph = StateGraph(MessagesState)
+    graph.add_node("echo", echo)
+    graph.add_edge(START, "echo")
+    graph.add_edge("echo", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+async def run_turn(app, checkpointer, text, qa_pair_id, rollback=None):
+    config = {"configurable": {"thread_id": str(CHAT_ID)}, "metadata": {}}
+    await apply_history_options(config, checkpointer, CHAT_ID, qa_pair_id, rollback)
+    await app.ainvoke({"messages": [HumanMessage(text)]}, config)
+
+
+async def history(app) -> list[str]:
+    state = await app.aget_state({"configurable": {"thread_id": str(CHAT_ID)}})
+    return [m.content for m in state.values.get("messages", [])]
+
+
+async def test_edit_branches_from_before_the_edited_turn():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+    await run_turn(app, checkpointer, "secret", qa_pair_id=2)
+
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=2)
+    await run_turn(app, checkpointer, "edited", qa_pair_id=3, rollback=rollback)
+
+    assert await history(app) == ["first", "echo: first", "edited", "echo: edited"]
+
+
+async def test_next_turn_continues_from_the_new_branch():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+    await run_turn(app, checkpointer, "secret", qa_pair_id=2)
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=2)
+    await run_turn(app, checkpointer, "edited", qa_pair_id=3, rollback=rollback)
+
+    await run_turn(app, checkpointer, "next", qa_pair_id=4)
+
+    assert "secret" not in await history(app)
+    assert (await history(app))[-2:] == ["next", "echo: next"]
+
+
+async def test_editing_a_later_turn_after_an_earlier_edit():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+    await run_turn(app, checkpointer, "secret", qa_pair_id=2)
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=2)
+    await run_turn(app, checkpointer, "edited", qa_pair_id=3, rollback=rollback)
+    await run_turn(app, checkpointer, "third", qa_pair_id=4)
+
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=4)
+    await run_turn(app, checkpointer, "third retried", qa_pair_id=5, rollback=rollback)
+
+    assert await history(app) == [
+        "first",
+        "echo: first",
+        "edited",
+        "echo: edited",
+        "third retried",
+        "echo: third retried",
+    ]
+
+
+async def test_retrying_the_first_turn_starts_from_an_empty_history():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+    await run_turn(app, checkpointer, "second", qa_pair_id=2)
+
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=1)
+    assert rollback == Rollback(checkpoint_id=None)
+
+    await run_turn(app, checkpointer, "first again", qa_pair_id=3, rollback=rollback)
+
+    assert await history(app) == ["first again", "echo: first again"]
+
+
+async def test_untagged_turn_has_no_rollback_point():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await app.ainvoke(
+        {"messages": [HumanMessage("old turn")]},
+        {"configurable": {"thread_id": str(CHAT_ID)}},
+    )
+
+    assert await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=1) is None
+
+
+async def test_send_only_tags_the_run():
+    config = {"configurable": {"thread_id": str(CHAT_ID)}, "metadata": {}}
+
+    await apply_history_options(config, MemorySaver(), CHAT_ID, 9, None)
+
+    assert config["metadata"]["qa_pair_id"] == 9
+    assert "checkpoint_id" not in config["configurable"]
