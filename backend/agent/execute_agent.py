@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from manage_env import get_env
 import asyncio
+from .history import Rollback, apply_history_options
 
 DEBUG_MODE = get_env("DEBUG_MODE").lower() == "true"
 E2E_TEST = get_env("E2E_TEST").lower() == "true"
@@ -23,6 +24,8 @@ async def execute_agent_prod(
     chat_id: int,
     db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
+    qa_pair_id: int | None = None,
+    rollback: Rollback | None = None,
 ):
     """
     Executes the agent and yields the final response chunk by chunk.
@@ -59,6 +62,9 @@ async def execute_agent_prod(
         "callbacks": callbacks,
         "metadata": metadata,
     }
+    await apply_history_options(
+        execution_config, checkpointer, chat_id, qa_pair_id, rollback
+    )
 
     input_message: MessagesState = {"messages": [HumanMessage(content=prompt)]}
 
@@ -89,6 +95,8 @@ async def execute_agent_debug(
     chat_id: int,
     db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
+    qa_pair_id: int | None = None,
+    rollback: Rollback | None = None,
 ):
     """
     Executes the agent and yields the final response chunk by chunk.
@@ -125,6 +133,9 @@ async def execute_agent_debug(
         "callbacks": callbacks,
         "metadata": metadata,
     }
+    await apply_history_options(
+        execution_config, checkpointer, chat_id, qa_pair_id, rollback
+    )
 
     print("EXECUTION_CONFIG: ", execution_config)
 
@@ -230,14 +241,20 @@ async def execute_agent(
     chat_id: int,
     db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
+    qa_pair_id: int | None = None,
+    rollback: Rollback | None = None,
 ) -> AsyncIterator[str]:
 
     if E2E_TEST:
         generator = execute_agent_mock(prompt)
     elif DEBUG_MODE:
-        generator = execute_agent_debug(prompt, chat_id, db_session, checkpointer)
+        generator = execute_agent_debug(
+            prompt, chat_id, db_session, checkpointer, qa_pair_id, rollback
+        )
     else:
-        generator = execute_agent_prod(prompt, chat_id, db_session, checkpointer)
+        generator = execute_agent_prod(
+            prompt, chat_id, db_session, checkpointer, qa_pair_id, rollback
+        )
 
     async for chunk in generator:
         yield chunk

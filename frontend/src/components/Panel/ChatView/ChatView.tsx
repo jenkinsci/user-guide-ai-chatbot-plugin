@@ -134,6 +134,7 @@ export default function ChatView({
   const onSendMessage = async (
     prompt: string,
     customRollbackState?: QAPairEntity[],
+    request?: { method: "POST" | "PUT"; path: string; payload?: object },
   ) => {
     if (!prompt.trim()) return;
 
@@ -173,14 +174,16 @@ export default function ChatView({
 
       setMessages((prev) => [...prev, optimisticQaPair]);
 
-      const response = await apiCall({
-        method: "POST",
-        path: "messages/send",
-        payload: {
-          chat_id: chatId,
-          content: prompt,
+      const response = await apiCall(
+        request ?? {
+          method: "POST",
+          path: "messages/send",
+          payload: {
+            chat_id: chatId,
+            content: prompt,
+          },
         },
-      });
+      );
 
       if (!response.ok) {
         throw new Error(`HTTP Error: ${response.status}`);
@@ -219,8 +222,8 @@ export default function ChatView({
             try {
               const data = JSON.parse(line);
 
-              if (data["qa_pair_data"]) {
-                actualQaPairId = data["qa_pair_data"];
+              if (data["qa_pair_id"]) {
+                actualQaPairId = data["qa_pair_id"];
               }
 
               const newContent: string = data["content"] || "";
@@ -279,6 +282,9 @@ export default function ChatView({
   };
 
   const onEditMessage = async (question: QuestionEntity, newText: string) => {
+    const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
+    if (qaPairId === undefined) return;
+
     let snapshot: QAPairEntity[] = [];
 
     setMessages((prev) => {
@@ -289,10 +295,17 @@ export default function ChatView({
       return prev.slice(0, targetIndex);
     });
 
-    await onSendMessage(newText, snapshot);
+    await onSendMessage(newText, snapshot, {
+      method: "PUT",
+      path: `messages/${qaPairId}/edit`,
+      payload: { new_content: newText },
+    });
   };
 
   const onRetryMessage = async (question: QuestionEntity) => {
+    const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
+    if (qaPairId === undefined) return;
+
     let snapshot: QAPairEntity[] = [];
 
     setMessages((prev) => {
@@ -303,7 +316,10 @@ export default function ChatView({
       return prev.slice(0, targetIndex);
     });
 
-    await onSendMessage(question.content, snapshot);
+    await onSendMessage(question.content, snapshot, {
+      method: "POST",
+      path: `messages/${qaPairId}/retry`,
+    });
   };
 
   const onUploadContext = async () => {

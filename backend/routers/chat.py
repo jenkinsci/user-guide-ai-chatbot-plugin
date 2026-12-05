@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status, Query
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from routers.auth import get_current_user, User
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_database_session
@@ -169,6 +169,7 @@ async def update_chat_title(
 @router.delete("/{chat_id}", status_code=status.HTTP_200_OK)
 async def soft_delete_chat(
     chat_id: int,
+    request: Request,
     db_session: AsyncSession = Depends(get_database_session),
     current_user: User = Depends(get_current_user),
 ):
@@ -193,5 +194,7 @@ async def soft_delete_chat(
     target_chat.deleted_at = datetime.now(timezone.utc)
 
     await db_session.commit()
+
+    await request.app.state.agent_checkpointer.adelete_thread(str(chat_id))
 
     return {"message": f"Chat {chat_id} successfully deleted."}

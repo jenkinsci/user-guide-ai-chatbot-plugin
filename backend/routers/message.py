@@ -8,6 +8,7 @@ from sqlalchemy.orm import selectinload
 from fastapi.responses import StreamingResponse
 from sqlalchemy import update
 from agent.execute_agent import execute_agent
+from agent.history import Rollback, find_rollback_point
 import models
 import schemas
 import asyncio
@@ -84,6 +85,20 @@ async def send_message_stream(
     Standard chat flow using Server-Sent Events (SSE).
     Saves the question, streams the AI reply, and saves the final answer.
     """
+    return await stream_answer(payload, request, db_session, current_user)
+
+
+async def stream_answer(
+    payload: schemas.MessageSendRequest,
+    request: Request,
+    db_session: AsyncSession,
+    current_user: User,
+    rollback: Rollback | None = None,
+):
+    """
+    Saves the question, streams the AI reply, and saves the final answer.
+    With a rollback, the agent continues from that checkpoint instead of the latest one.
+    """
     agent_checkpointer = request.app.state.agent_checkpointer
 
     # Verify chat exists and belongs to the active user
@@ -119,7 +134,12 @@ async def send_message_stream(
 
             # Stream chunks from the AI model
             async for chunk in execute_agent(
-                payload.content, payload.chat_id, db_session, agent_checkpointer
+                payload.content,
+                payload.chat_id,
+                db_session,
+                agent_checkpointer,
+                new_qa_pair.id,
+                rollback,
             ):
                 accumulated_answer += chunk
 
@@ -185,6 +205,10 @@ async def retry_message(
     # Extract the old question content before we hide it
     original_question_text = target_qa.question.content
 
+    rollback = await find_rollback_point(
+        request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
+    )
+
     # Soft delete this QA Pair and everything that came after it
     await soft_delete_subsequent_history(
         db_session=db_session,
@@ -197,11 +221,12 @@ async def retry_message(
         chat_id=target_qa.chat_id, content=original_question_text
     )
 
-    return await send_message_stream(
+    return await stream_answer(
         payload=retry_payload,
         request=request,
         db_session=db_session,
         current_user=current_user,
+        rollback=rollback,
     )
 
 
@@ -231,6 +256,10 @@ async def edit_message(
     if not target_qa or target_qa.chat.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Message not found.")
 
+    rollback = await find_rollback_point(
+        request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
+    )
+
     # Soft delete this QA Pair and everything that came after it
     await soft_delete_subsequent_history(
         db_session=db_session,
@@ -243,9 +272,10 @@ async def edit_message(
         chat_id=target_qa.chat_id, content=payload.new_content
     )
 
-    return await send_message_stream(
+    return await stream_answer(
         payload=edit_payload,
         request=request,
         db_session=db_session,
         current_user=current_user,
+        rollback=rollback,
     )
