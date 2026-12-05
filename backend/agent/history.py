@@ -26,10 +26,9 @@ async def find_rollback_point(
     turn_start = None
 
     async for checkpoint in checkpointer.alist(
-        {"configurable": {"thread_id": str(chat_id)}}
+        {"configurable": {"thread_id": str(chat_id), "checkpoint_ns": ""}},
+        filter={"qa_pair_id": qa_pair_id},
     ):
-        if checkpoint.metadata.get("qa_pair_id") != qa_pair_id:
-            continue
         if turn_start is None or checkpoint.metadata.get(
             "step", 0
         ) < turn_start.metadata.get("step", 0):
