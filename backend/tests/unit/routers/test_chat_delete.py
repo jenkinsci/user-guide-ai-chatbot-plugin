@@ -43,3 +43,31 @@ async def test_deleting_a_chat_removes_its_agent_history():
     assert (
         await checkpointer.aget_tuple({"configurable": {"thread_id": "6"}}) is not None
     )
+
+
+async def test_a_failed_cleanup_leaves_the_chat_so_delete_can_be_retried():
+    checkpointer = AsyncMock()
+    checkpointer.adelete_thread.side_effect = [ConnectionError("db down"), None]
+
+    chat = SimpleNamespace(deleted_at=None)
+    result = MagicMock()
+    result.scalars.return_value.first.return_value = chat
+    db_session = AsyncMock()
+    db_session.execute.return_value = result
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(agent_checkpointer=checkpointer, chat_runs=ChatRuns())
+        )
+    )
+    user = SimpleNamespace(id="user")
+
+    try:
+        await soft_delete_chat(5, request, db_session, user)
+    except ConnectionError:
+        pass
+    assert chat.deleted_at is None
+    db_session.commit.assert_not_called()
+
+    await soft_delete_chat(5, request, db_session, user)
+    assert chat.deleted_at is not None
+    assert checkpointer.adelete_thread.await_count == 2

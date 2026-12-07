@@ -229,10 +229,12 @@ async def soft_delete_chat(
         # A running answer would write the chat's agent history back after it is removed
         await runs.stop(chat_id)
 
+        # Remove the agent history before hiding the chat, so if this fails the chat
+        # is still there and deleting it again retries the cleanup
+        await request.app.state.agent_checkpointer.adelete_thread(str(chat_id))
+
         target_chat.deleted_at = datetime.now(timezone.utc)
 
         await db_session.commit()
-
-        await request.app.state.agent_checkpointer.adelete_thread(str(chat_id))
 
     return {"message": f"Chat {chat_id} successfully deleted."}
