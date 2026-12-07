@@ -31,7 +31,6 @@ export default function ChatView({
   const [inputValue, setInputValue] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
-  const [offset, setOffset] = useState<number>(0);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -75,11 +74,12 @@ export default function ChatView({
           setHasMoreOlder(false);
         }
 
-        setOffset((old) => old + QA_PAIR_LIMIT);
-
         setMessages((old) => {
-          const newState = [...newMessages, ...old];
-          return newState;
+          const loadedIds = new Set(old.map((m) => m.id));
+          return [
+            ...newMessages.filter((m: QAPairEntity) => !loadedIds.has(m.id)),
+            ...old,
+          ];
         });
       } catch (error) {
         console.error("Failed to fetch older messages:", error);
@@ -91,11 +91,12 @@ export default function ChatView({
     [activeChatId],
   );
 
-  const onLoadOlder = () => fetchMessages(offset);
+  // Every loaded pair exists on the server, newest first, so the count of loaded
+  // pairs is the offset. It stays right after edit and retry replace turns.
+  const onLoadOlder = () => fetchMessages(messages.length);
 
   const reloadMessages = useCallback(async () => {
     setMessages([]);
-    setOffset(0);
     setHasMoreOlder(true);
     await fetchMessages(0);
   }, [fetchMessages]);
@@ -124,7 +125,6 @@ export default function ChatView({
   useEffect(() => {
     if (!activeChatId) {
       setMessages([]);
-      setOffset(0);
       setHasMoreOlder(true);
       return;
     }
