@@ -10,6 +10,7 @@ interface MessageActionsProps {
   handleStartEdit: () => void;
   handleCopy: () => void;
   onRetry: () => void;
+  actionsDisabled: boolean;
 }
 
 export default function MessageActions({
@@ -18,6 +19,7 @@ export default function MessageActions({
   handleStartEdit,
   isUser,
   onRetry,
+  actionsDisabled,
 }: MessageActionsProps) {
   return isUser ? (
     <Box
@@ -37,6 +39,7 @@ export default function MessageActions({
           title="Edit Button"
           data-cy="edit-button"
           size="small"
+          disabled={actionsDisabled}
           onClick={handleStartEdit}
         >
           <EditIcon sx={{ fontSize: 15 }} />
@@ -68,6 +71,7 @@ export default function MessageActions({
           title="Retry Button"
           data-cy="retry-button"
           size="small"
+          disabled={actionsDisabled}
           onClick={() => onRetry()}
         >
           <ReplayIcon sx={{ fontSize: 15 }} />

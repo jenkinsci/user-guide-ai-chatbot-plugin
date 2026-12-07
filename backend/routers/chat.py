@@ -78,6 +78,7 @@ async def get_my_chats(
 @router.get("/{chat_id}", response_model=schemas.PaginatedQAResponse)
 async def get_chat_history(
     chat_id: int,
+    request: Request,
     limit: int = Query(
         20, ge=1, le=100, description="Number of messages to return per page"
     ),
@@ -130,7 +131,38 @@ async def get_chat_history(
         total_items=total_messages,
         limit=limit,
         offset=offset,
+        is_answering=request.app.state.chat_runs.is_answering(chat_id),
     )
+
+
+@router.post("/{chat_id}/stop", status_code=status.HTTP_200_OK)
+async def stop_answer(
+    chat_id: int,
+    request: Request,
+    db_session: AsyncSession = Depends(get_database_session),
+    current_user: User = Depends(get_current_user),
+):
+    """
+    Stops the answer being generated for a chat.
+    Returns once the stopped answer and the agent memory are saved.
+    """
+    query = select(models.ChatEntity).where(
+        models.ChatEntity.id == chat_id,
+        models.ChatEntity.user_id == current_user.id,
+        models.ChatEntity.deleted_at.is_(None),
+    )
+    if not (await db_session.execute(query)).scalars().first():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat not found or access denied.",
+        )
+
+    runs = request.app.state.chat_runs
+
+    async with runs.lock(chat_id):
+        stopped = await runs.stop(chat_id)
+
+    return {"stopped": stopped}
 
 
 @router.put("/{chat_id}/title", response_model=schemas.ChatResponse)
@@ -182,19 +214,25 @@ async def soft_delete_chat(
         models.ChatEntity.deleted_at.is_(None),
     )
 
-    execution_result = await db_session.execute(query)
-    target_chat = execution_result.scalars().first()
+    runs = request.app.state.chat_runs
 
-    if not target_chat:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Chat not found or already deleted.",
-        )
+    async with runs.lock(chat_id):
+        execution_result = await db_session.execute(query)
+        target_chat = execution_result.scalars().first()
 
-    target_chat.deleted_at = datetime.now(timezone.utc)
+        if not target_chat:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Chat not found or already deleted.",
+            )
 
-    await db_session.commit()
+        # A running answer would write the chat's agent history back after it is removed
+        await runs.stop(chat_id)
 
-    await request.app.state.agent_checkpointer.adelete_thread(str(chat_id))
+        target_chat.deleted_at = datetime.now(timezone.utc)
+
+        await db_session.commit()
+
+        await request.app.state.agent_checkpointer.adelete_thread(str(chat_id))
 
     return {"message": f"Chat {chat_id} successfully deleted."}

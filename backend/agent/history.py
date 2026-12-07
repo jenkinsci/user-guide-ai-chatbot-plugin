@@ -1,6 +1,25 @@
 from dataclasses import dataclass
 
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph.state import CompiledStateGraph
+
+STOPPED_NOTE = "[Stopped by the user]"
+
+
+def stopped_answer(partial_answer: str) -> str:
+    """The answer saved for a turn the user stopped, in both the database and agent memory."""
+    return f"{partial_answer}\n\n{STOPPED_NOTE}" if partial_answer else STOPPED_NOTE
+
+
+def question_message(prompt: str, qa_pair_id: int | None) -> HumanMessage:
+    """
+    The turn's question as it goes into agent memory. The id ties it to its qa_pair,
+    so a stopped turn can tell whether the question already reached memory.
+    """
+    if qa_pair_id is None:
+        return HumanMessage(content=prompt)
+    return HumanMessage(content=prompt, id=f"question-{qa_pair_id}")
 
 
 @dataclass
@@ -62,3 +81,72 @@ async def apply_history_options(
         await checkpointer.adelete_thread(str(chat_id))
     else:
         execution_config["configurable"]["checkpoint_id"] = rollback.checkpoint_id
+
+
+async def record_stopped_turn(
+    app: CompiledStateGraph,
+    execution_config: dict,
+    qa_pair_id: int,
+    prompt: str,
+    partial_answer: str,
+) -> None:
+    """
+    Leaves agent memory in a valid state after the user stopped the turn of qa_pair_id.
+    The turn stays in memory as the question plus the stopped answer, with a cancelled
+    result for any tool call that never ran, so the next message can continue from it.
+    execution_config must already have the history options applied.
+    """
+    thread_id = execution_config["configurable"]["thread_id"]
+    config = {
+        **execution_config,
+        "configurable": {**execution_config["configurable"]},
+    }
+
+    turn_reached_memory = False
+    async for _ in app.checkpointer.alist(  # type: ignore[union-attr]
+        {"configurable": {"thread_id": thread_id, "checkpoint_ns": ""}},
+        filter={"qa_pair_id": qa_pair_id},
+        limit=1,
+    ):
+        turn_reached_memory = True
+
+    # Once the turn wrote checkpoints, its branch is the newest one in the thread
+    if turn_reached_memory:
+        config["configurable"].pop("checkpoint_id", None)
+
+    state = await app.aget_state(config)
+    messages = state.values.get("messages", [])
+    question = question_message(prompt, qa_pair_id)
+
+    updates: list = []
+    if not any(m.id == question.id for m in messages):
+        updates.append(question)
+    else:
+        updates.extend(_cancelled_tool_results(messages))
+    updates.append(AIMessage(content=stopped_answer(partial_answer)))
+
+    await app.aupdate_state(
+        config, {"messages": updates}, as_node="generate_final_response"
+    )
+
+
+def _cancelled_tool_results(messages: list) -> list[ToolMessage]:
+    """Tool results for the tool calls of the last tool-calling message that never got one."""
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
+        if isinstance(message, AIMessage) and message.tool_calls:
+            answered = {
+                m.tool_call_id
+                for m in messages[index + 1 :]
+                if isinstance(m, ToolMessage)
+            }
+            return [
+                ToolMessage(
+                    content="Cancelled by the user.",
+                    tool_call_id=call["id"],
+                    name=call["name"],
+                )
+                for call in message.tool_calls
+                if call["id"] not in answered
+            ]
+    return []

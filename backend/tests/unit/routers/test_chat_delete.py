@@ -9,6 +9,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 os.environ.setdefault("POSTGRES_URL", "postgresql+asyncpg://user:pass@localhost/test")
 
 from routers.chat import soft_delete_chat  # noqa: E402
+from services.runs import ChatRuns  # noqa: E402
 
 
 async def test_deleting_a_chat_removes_its_agent_history():
@@ -30,7 +31,9 @@ async def test_deleting_a_chat_removes_its_agent_history():
     db_session = AsyncMock()
     db_session.execute.return_value = result
     request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(agent_checkpointer=checkpointer))
+        app=SimpleNamespace(
+            state=SimpleNamespace(agent_checkpointer=checkpointer, chat_runs=ChatRuns())
+        )
     )
 
     await soft_delete_chat(5, request, db_session, SimpleNamespace(id="user"))

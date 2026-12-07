@@ -1,4 +1,4 @@
-from database import get_database_session
+from database import AsyncSessionLocal, get_database_session
 from routers.auth import get_current_user, User
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -8,7 +8,8 @@ from sqlalchemy.orm import selectinload
 from fastapi.responses import StreamingResponse
 from sqlalchemy import update
 from agent.execute_agent import execute_agent
-from agent.history import Rollback, find_rollback_point
+from agent.history import Rollback, find_rollback_point, stopped_answer
+from services.runs import ChatRun
 import models
 import schemas
 import asyncio
@@ -85,7 +86,14 @@ async def send_message_stream(
     Standard chat flow using Server-Sent Events (SSE).
     Saves the question, streams the AI reply, and saves the final answer.
     """
-    return await stream_answer(payload, request, db_session, current_user)
+    runs = request.app.state.chat_runs
+
+    async with runs.lock(payload.chat_id):
+        if runs.is_answering(payload.chat_id):
+            raise HTTPException(
+                status_code=409, detail="An answer is still being generated."
+            )
+        return await stream_answer(payload, request, db_session, current_user)
 
 
 async def stream_answer(
@@ -96,8 +104,9 @@ async def stream_answer(
     rollback: Rollback | None = None,
 ):
     """
-    Saves the question, streams the AI reply, and saves the final answer.
+    Saves the question and starts generating the answer, then streams it to the client.
     With a rollback, the agent continues from that checkpoint instead of the latest one.
+    The caller must hold the chat's lock, with no answer running for the chat.
     """
     agent_checkpointer = request.app.state.agent_checkpointer
 
@@ -124,54 +133,86 @@ async def stream_answer(
 
     await db_session.commit()
 
-    async def sse_generator():
-        accumulated_answer = ""
-
-        try:
-            # Send an initial event to let the frontend know the IDs
-            initial_metadata = {"event": "started", "qa_pair_id": new_qa_pair.id}
-            yield f"data: {json.dumps(initial_metadata)}\n\n"
-
-            # Stream chunks from the AI model
-            async for chunk in execute_agent(
+    async def generate_answer(run: ChatRun):
+        # The run outlives this request, so it uses its own database session
+        async with AsyncSessionLocal() as run_session:
+            await answer_question(
+                run,
                 payload.content,
-                payload.chat_id,
-                db_session,
+                chat.id,
+                run_session,
                 agent_checkpointer,
-                new_qa_pair.id,
                 rollback,
-            ):
-                accumulated_answer += chunk
-
-                chunk_data = {"event": "chunk", "content": chunk}
-                yield f"data: {json.dumps(chunk_data)}\n\n"
-
-            # Once generation is fully complete, save the answer to the database
-            new_answer = models.AnswerEntity(
-                qa_pair_id=new_qa_pair.id, content=accumulated_answer
             )
-            db_session.add(new_answer)
-            await db_session.commit()
 
-            # Send a final termination event to close the frontend connection cleanly
-            final_metadata = {"event": "done"}
-            yield f"data: {json.dumps(final_metadata)}\n\n"
+    run = request.app.state.chat_runs.start(chat.id, new_qa_pair.id, generate_answer)
 
-        except Exception as streaming_error:
-            print(f"[-] Streaming interrupted: {streaming_error}")
-
-            # Save whatever partial answer was generated before the crash
-            if accumulated_answer:
-                partial_answer = models.AnswerEntity(
-                    qa_pair_id=new_qa_pair.id,
-                    content=accumulated_answer + "\n[System: Generation interrupted]",
-                )
-                db_session.add(partial_answer)
-                await db_session.commit()
-
-            yield f"data: {json.dumps({'event': 'error', 'detail': 'Generation failed'})}\n\n"
+    async def sse_generator():
+        # A dropped connection only ends this stream, the run keeps going
+        async for event in run.events():
+            yield f"data: {json.dumps(event)}\n\n"
 
     return StreamingResponse(sse_generator(), media_type="text/event-stream")
+
+
+async def answer_question(
+    run: ChatRun,
+    prompt: str,
+    chat_id: int,
+    db_session: AsyncSession,
+    agent_checkpointer,
+    rollback: Rollback | None,
+):
+    """
+    Generates the answer for the run's question, streams it as events and saves it.
+    """
+    accumulated_answer = ""
+
+    # Send an initial event to let the frontend know the IDs
+    run.emit({"event": "started", "qa_pair_id": run.qa_pair_id})
+
+    async def stream_from_agent():
+        nonlocal accumulated_answer
+        async for chunk in execute_agent(
+            prompt,
+            chat_id,
+            db_session,
+            agent_checkpointer,
+            run.qa_pair_id,
+            rollback,
+        ):
+            accumulated_answer += chunk
+            run.emit({"event": "chunk", "content": chunk})
+
+    try:
+        stopped = await run.run_agent(stream_from_agent)
+    except Exception as streaming_error:
+        print(f"[-] Streaming interrupted: {streaming_error}")
+
+        # Save whatever partial answer was generated before the crash
+        if accumulated_answer:
+            partial_answer = models.AnswerEntity(
+                qa_pair_id=run.qa_pair_id,
+                content=accumulated_answer + "\n[System: Generation interrupted]",
+            )
+            db_session.add(partial_answer)
+            await db_session.commit()
+
+        run.emit({"event": "error", "detail": "Generation failed"})
+        return
+
+    if stopped:
+        final_answer = stopped_answer(accumulated_answer)
+        # Send the stopped note as the last chunk so the client shows what was saved
+        run.emit({"event": "chunk", "content": final_answer[len(accumulated_answer) :]})
+    else:
+        final_answer = accumulated_answer
+
+    db_session.add(models.AnswerEntity(qa_pair_id=run.qa_pair_id, content=final_answer))
+    await db_session.commit()
+
+    # Send a final termination event to close the frontend connection cleanly
+    run.emit({"event": "stopped" if stopped else "done"})
 
 
 @router.post("/{qa_pair_id}/retry", response_model=schemas.QAPairResponse)
@@ -205,29 +246,39 @@ async def retry_message(
     # Extract the old question content before we hide it
     original_question_text = target_qa.question.content
 
-    rollback = await find_rollback_point(
-        request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
-    )
+    runs = request.app.state.chat_runs
 
-    # Soft delete this QA Pair and everything that came after it
-    await soft_delete_subsequent_history(
-        db_session=db_session,
-        chat_id=target_qa.chat_id,
-        target_timestamp=target_qa.created_at,
-    )
+    async with runs.lock(target_qa.chat_id):
+        # Stop a running answer first, so it is saved before its history is rolled back
+        await runs.stop(target_qa.chat_id)
 
-    # Reuse the /send logic by calling the endpoint function directly
-    retry_payload = schemas.MessageSendRequest(
-        chat_id=target_qa.chat_id, content=original_question_text
-    )
+        await db_session.refresh(target_qa)
+        if target_qa.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Message not found.")
 
-    return await stream_answer(
-        payload=retry_payload,
-        request=request,
-        db_session=db_session,
-        current_user=current_user,
-        rollback=rollback,
-    )
+        rollback = await find_rollback_point(
+            request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
+        )
+
+        # Soft delete this QA Pair and everything that came after it
+        await soft_delete_subsequent_history(
+            db_session=db_session,
+            chat_id=target_qa.chat_id,
+            target_timestamp=target_qa.created_at,
+        )
+
+        # Reuse the /send logic by calling the endpoint function directly
+        retry_payload = schemas.MessageSendRequest(
+            chat_id=target_qa.chat_id, content=original_question_text
+        )
+
+        return await stream_answer(
+            payload=retry_payload,
+            request=request,
+            db_session=db_session,
+            current_user=current_user,
+            rollback=rollback,
+        )
 
 
 @router.put("/{qa_pair_id}/edit", response_model=schemas.QAPairResponse)
@@ -256,26 +307,36 @@ async def edit_message(
     if not target_qa or target_qa.chat.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Message not found.")
 
-    rollback = await find_rollback_point(
-        request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
-    )
+    runs = request.app.state.chat_runs
 
-    # Soft delete this QA Pair and everything that came after it
-    await soft_delete_subsequent_history(
-        db_session=db_session,
-        chat_id=target_qa.chat_id,
-        target_timestamp=target_qa.created_at,
-    )
+    async with runs.lock(target_qa.chat_id):
+        # Stop a running answer first, so it is saved before its history is rolled back
+        await runs.stop(target_qa.chat_id)
 
-    # Reuse the /send logic by calling the endpoint function directly
-    edit_payload = schemas.MessageSendRequest(
-        chat_id=target_qa.chat_id, content=payload.new_content
-    )
+        await db_session.refresh(target_qa)
+        if target_qa.deleted_at is not None:
+            raise HTTPException(status_code=404, detail="Message not found.")
 
-    return await stream_answer(
-        payload=edit_payload,
-        request=request,
-        db_session=db_session,
-        current_user=current_user,
-        rollback=rollback,
-    )
+        rollback = await find_rollback_point(
+            request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
+        )
+
+        # Soft delete this QA Pair and everything that came after it
+        await soft_delete_subsequent_history(
+            db_session=db_session,
+            chat_id=target_qa.chat_id,
+            target_timestamp=target_qa.created_at,
+        )
+
+        # Reuse the /send logic by calling the endpoint function directly
+        edit_payload = schemas.MessageSendRequest(
+            chat_id=target_qa.chat_id, content=payload.new_content
+        )
+
+        return await stream_answer(
+            payload=edit_payload,
+            request=request,
+            db_session=db_session,
+            current_user=current_user,
+            rollback=rollback,
+        )

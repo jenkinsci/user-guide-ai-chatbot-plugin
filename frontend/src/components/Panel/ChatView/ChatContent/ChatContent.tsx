@@ -18,6 +18,7 @@ const formatGroupDate = (dateString: string | Date) => {
 export default function ChatContent({
   messages,
   isBotReasoning,
+  isAnswering,
   onEditMessage,
   onRetryMessage,
   onLoadOlder,
@@ -26,6 +27,7 @@ export default function ChatContent({
 }: {
   messages: QAPairEntity[];
   isBotReasoning: boolean;
+  isAnswering: boolean;
   onEditMessage: (m: QuestionEntity, newText: string) => void;
   onRetryMessage: (m: QuestionEntity) => void;
   onLoadOlder: () => void;
@@ -190,6 +192,7 @@ export default function ChatContent({
                   key={`question-${m.question.id}`}
                   message={m.question}
                   onEditConfirm={onEditConfirm}
+                  actionsDisabled={isAnswering}
                 />
               )}
               {m.answer && m.answer.content.length > 0 && (
@@ -197,6 +200,7 @@ export default function ChatContent({
                   key={`answer-${m.answer.id}`}
                   message={m.answer}
                   onRetry={() => onRetry(m.question!)}
+                  actionsDisabled={isAnswering}
                 />
               )}
             </Box>

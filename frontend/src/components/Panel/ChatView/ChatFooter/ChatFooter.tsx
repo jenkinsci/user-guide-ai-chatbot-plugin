@@ -4,12 +4,16 @@ import { ChatTools } from "./ChatTools";
 export default function ChatFooter({
   activeChatId,
   onSendMessage,
+  isAnswering,
+  onStopAnswer,
   onUploadContext,
   inputValue,
   setInputValue,
 }: {
   activeChatId: number | null;
   onSendMessage: (prompt: string) => void;
+  isAnswering: boolean;
+  onStopAnswer: () => void;
   onUploadContext: () => Promise<boolean>;
   inputValue: string;
   setInputValue: (s: string) => void;
@@ -27,6 +31,8 @@ export default function ChatFooter({
       />
       <ChatInput
         handleSendMessage={onSendMessage}
+        isAnswering={isAnswering}
+        handleStopAnswer={onStopAnswer}
         inputValue={inputValue}
         setInputValue={setInputValue}
       />

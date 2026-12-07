@@ -16,6 +16,7 @@ interface ChatViewProps {
 }
 
 const QA_PAIR_LIMIT = 10;
+const ANSWER_POLL_MS = 2000;
 
 export default function ChatView({
   activeChatId,
@@ -23,6 +24,10 @@ export default function ChatView({
 }: ChatViewProps) {
   const [messages, setMessages] = useState<QAPairEntity[]>([]);
   const [isBotAnswering, setIsBotAnswering] = useState<boolean>(false);
+  // An answer the server is still generating that this view is not streaming,
+  // e.g. after a reload in the middle of an answer
+  const [isRemoteAnswering, setIsRemoteAnswering] = useState<boolean>(false);
+  const isAnswering = isBotAnswering || isRemoteAnswering;
   const [inputValue, setInputValue] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
@@ -31,6 +36,8 @@ export default function ChatView({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const skipResetRef = useRef(false);
+  const streamChatIdRef = useRef<number | null>(null);
+  const stopRequestedRef = useRef(false);
 
   const fetchMessages = useCallback(
     async (pairOffset: number) => {
@@ -60,6 +67,10 @@ export default function ChatView({
           )
           .reverse();
 
+        if (pairOffset === 0) {
+          setIsRemoteAnswering(Boolean(data["is_answering"]));
+        }
+
         if (newMessages.length < QA_PAIR_LIMIT) {
           setHasMoreOlder(false);
         }
@@ -82,6 +93,34 @@ export default function ChatView({
 
   const onLoadOlder = () => fetchMessages(offset);
 
+  const reloadMessages = useCallback(async () => {
+    setMessages([]);
+    setOffset(0);
+    setHasMoreOlder(true);
+    await fetchMessages(0);
+  }, [fetchMessages]);
+
+  // Show the answer once the server finishes it
+  useEffect(() => {
+    if (!isRemoteAnswering || !activeChatId) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const response = await apiCall({
+          method: "GET",
+          path: `chats/${activeChatId}?limit=1&offset=0`,
+        });
+        if (response.ok && !(await response.json())["is_answering"]) {
+          await reloadMessages();
+        }
+      } catch (error) {
+        console.error("Failed to check the answer status:", error);
+      }
+    }, ANSWER_POLL_MS);
+
+    return () => clearInterval(interval);
+  }, [isRemoteAnswering, activeChatId, reloadMessages]);
+
   useEffect(() => {
     if (!activeChatId) {
       setMessages([]);
@@ -95,14 +134,8 @@ export default function ChatView({
       return;
     }
 
-    const initialFetch = async () => {
-      setMessages([]);
-      setOffset(0);
-      setHasMoreOlder(true);
-      await fetchMessages(0);
-    };
-
-    initialFetch();
+    setIsRemoteAnswering(false);
+    reloadMessages();
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChatId]);
@@ -131,16 +164,27 @@ export default function ChatView({
     return newChat.id;
   };
 
+  const requestStop = async (chatId: number) => {
+    const response = await apiCall({
+      method: "POST",
+      path: `chats/${chatId}/stop`,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP Error: ${response.status}`);
+    }
+  };
+
   const onSendMessage = async (
     prompt: string,
     customRollbackState?: QAPairEntity[],
     request?: { method: "POST" | "PUT"; path: string; payload?: object },
   ) => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || isAnswering) return;
 
     setInputValue("");
     setIsBotAnswering(true);
     setErrorMessage(null);
+    stopRequestedRef.current = false;
 
     let snapshot: QAPairEntity[] = [];
 
@@ -154,6 +198,7 @@ export default function ChatView({
       if (!activeChatId) newChatId = await createChat(prompt);
 
       const chatId = newChatId || activeChatId;
+      streamChatIdRef.current = chatId;
       const tempQaId = Date.now();
 
       const optimisticQaPair = new QAPairEntity({
@@ -226,6 +271,13 @@ export default function ChatView({
                 actualQaPairId = data["qa_pair_id"];
               }
 
+              // Stop was pressed before the server had started the answer
+              if (data["event"] === "started" && stopRequestedRef.current) {
+                requestStop(chatId!).catch((error) =>
+                  console.error("Failed to stop the answer:", error),
+                );
+              }
+
               const newContent: string = data["content"] || "";
 
               setMessages((prev) => {
@@ -277,11 +329,30 @@ export default function ChatView({
 
       setErrorMessage("Failed to send the message. Please try again.");
     } finally {
+      streamChatIdRef.current = null;
       setIsBotAnswering(false);
     }
   };
 
+  // The stream ends by itself once the server has saved the stopped answer
+  const onStopAnswer = async () => {
+    // If the server has not started the answer yet, the stream stops it on "started"
+    stopRequestedRef.current = true;
+
+    const chatId = streamChatIdRef.current ?? activeChatId;
+    if (!chatId) return;
+
+    try {
+      await requestStop(chatId);
+      if (isRemoteAnswering) await reloadMessages();
+    } catch (error) {
+      console.error("Failed to stop the answer:", error);
+      setErrorMessage("Failed to stop the answer. Please try again.");
+    }
+  };
+
   const onEditMessage = async (question: QuestionEntity, newText: string) => {
+    if (isAnswering) return;
     const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
     if (qaPairId === undefined) return;
 
@@ -303,6 +374,7 @@ export default function ChatView({
   };
 
   const onRetryMessage = async (question: QuestionEntity) => {
+    if (isAnswering) return;
     const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
     if (qaPairId === undefined) return;
 
@@ -353,8 +425,9 @@ export default function ChatView({
   };
 
   const isBotReasoning =
-    isBotAnswering &&
-    messages[messages.length - 1]?.answer?.content?.length === 0;
+    isRemoteAnswering ||
+    (isBotAnswering &&
+      messages[messages.length - 1]?.answer?.content?.length === 0);
 
   return (
     <>
@@ -367,6 +440,7 @@ export default function ChatView({
           key={activeChatId}
           messages={messages}
           isBotReasoning={isBotReasoning}
+          isAnswering={isAnswering}
           onEditMessage={onEditMessage}
           onRetryMessage={onRetryMessage}
           isLoadingOlder={loading}
@@ -377,6 +451,8 @@ export default function ChatView({
       <ChatFooter
         activeChatId={activeChatId}
         onSendMessage={(prompt) => onSendMessage(prompt)}
+        isAnswering={isAnswering}
+        onStopAnswer={onStopAnswer}
         onUploadContext={onUploadContext}
         inputValue={inputValue}
         setInputValue={setInputValue}

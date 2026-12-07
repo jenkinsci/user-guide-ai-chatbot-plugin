@@ -6,6 +6,7 @@ from database import db_engine, Base
 from fastapi import FastAPI
 from psycopg_pool import AsyncConnectionPool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from services.runs import ChatRuns
 
 verify_env_variables()
 
@@ -42,9 +43,13 @@ async def app_lifespan(app: FastAPI):
         await checkpointer.setup()
 
         app.state.agent_checkpointer = checkpointer
+        app.state.chat_runs = ChatRuns()
         print("[+] LangGraph checkpointer is ready!")
 
         yield
+
+        # Stop running answers while the checkpointer can still save them
+        await app.state.chat_runs.shutdown()
 
     print("[*] Shutting down application and closing database engine...")
     await db_engine.dispose()

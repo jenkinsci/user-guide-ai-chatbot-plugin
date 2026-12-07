@@ -1,20 +1,25 @@
 import { Box, TextField, IconButton } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
+import StopIcon from "@mui/icons-material/Stop";
 import React from "react";
 
 export default function ChatInput({
   handleSendMessage,
+  isAnswering,
+  handleStopAnswer,
   inputValue,
   setInputValue,
 }: {
   handleSendMessage: (prompt: string) => void;
+  isAnswering: boolean;
+  handleStopAnswer: () => void;
   inputValue: string;
   setInputValue: (s: string) => void;
 }) {
   const onSubmitHandler = (event: React.SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
 
-    if (inputValue.trim()) {
+    if (inputValue.trim() && !isAnswering) {
       handleSendMessage(inputValue);
     }
   };
@@ -51,9 +56,10 @@ export default function ChatInput({
           }}
         />
         <IconButton
-          title="Send message"
-          data-cy="send-message"
-          type="submit"
+          title={isAnswering ? "Stop answer" : "Send message"}
+          data-cy={isAnswering ? "stop-answer" : "send-message"}
+          type={isAnswering ? "button" : "submit"}
+          onClick={isAnswering ? handleStopAnswer : undefined}
           color="primary"
           sx={{
             bgcolor: "primary.main",
@@ -65,7 +71,11 @@ export default function ChatInput({
             },
           }}
         >
-          <SendIcon fontSize="small" />
+          {isAnswering ? (
+            <StopIcon fontSize="small" />
+          ) : (
+            <SendIcon fontSize="small" />
+          )}
         </IconButton>
       </Box>
     </Box>

@@ -20,7 +20,10 @@ interface AnswerMessageProps {
   onEditConfirm?: never;
 }
 
-export type MessageProps = QuestionMessageProps | AnswerMessageProps;
+export type MessageProps = (QuestionMessageProps | AnswerMessageProps) & {
+  // Edit and retry wait until the current answer is finished or stopped
+  actionsDisabled?: boolean;
+};
 
 function formatTime(date: Date) {
   return date.toLocaleTimeString([], {
@@ -33,6 +36,7 @@ export default function Message({
   message,
   onRetry,
   onEditConfirm,
+  actionsDisabled = false,
 }: MessageProps) {
   const isUser = message instanceof QuestionEntity;
   const [copied, setCopied] = useState(false);
@@ -148,6 +152,7 @@ export default function Message({
             handleCopy={handleCopy}
             handleStartEdit={handleStartEdit}
             isUser={isUser}
+            actionsDisabled={actionsDisabled}
             onRetry={() => onRetry!()}
           />
         </Box>
