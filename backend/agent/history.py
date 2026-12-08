@@ -114,6 +114,12 @@ async def record_stopped_turn(
     if turn_reached_memory:
         config["configurable"].pop("checkpoint_id", None)
 
+    # Read the saved checkpoint itself. Without a checkpoint_id, aget_state also shows
+    # results of steps that finished after it, which aupdate_state does not keep.
+    latest = await app.checkpointer.aget_tuple(config)  # type: ignore[union-attr]
+    if latest is not None:
+        config["configurable"].update(latest.config["configurable"])
+
     state = await app.aget_state(config)
     messages = state.values.get("messages", [])
     question = question_message(prompt, qa_pair_id)

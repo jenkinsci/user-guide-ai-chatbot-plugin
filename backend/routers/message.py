@@ -173,21 +173,24 @@ async def answer_question(
     # Send an initial event to let the frontend know the IDs
     run.emit({"event": "started", "qa_pair_id": run.qa_pair_id})
 
+    # A stop can cancel a query on this session midway, which leaves the session
+    # unusable, so the answer is saved with a separate one
+    agent_session = AsyncSessionLocal()
+
     async def stream_from_agent():
+        # A stop cancels this task, so it must not await anything after the agent
+        # finished, or a complete answer would be recorded as stopped
         nonlocal accumulated_answer
-        # A stop can cancel a query on this session midway, which leaves the session
-        # unusable, so the answer is saved with a separate one
-        async with AsyncSessionLocal() as agent_session:
-            async for chunk in execute_agent(
-                prompt,
-                chat_id,
-                agent_session,
-                agent_checkpointer,
-                run.qa_pair_id,
-                rollback,
-            ):
-                accumulated_answer += chunk
-                run.emit({"event": "chunk", "content": chunk})
+        async for chunk in execute_agent(
+            prompt,
+            chat_id,
+            agent_session,
+            agent_checkpointer,
+            run.qa_pair_id,
+            rollback,
+        ):
+            accumulated_answer += chunk
+            run.emit({"event": "chunk", "content": chunk})
 
     try:
         stopped = await run.run_agent(stream_from_agent)
@@ -203,6 +206,9 @@ async def answer_question(
 
         run.emit({"event": "error", "detail": "Generation failed"})
         return
+    finally:
+        # Closed here, where a stop does not reach
+        await agent_session.close()
 
     if stopped:
         final_answer = stopped_answer(accumulated_answer)

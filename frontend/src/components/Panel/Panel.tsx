@@ -35,7 +35,8 @@ export default function Panel({
 
   const onCreateChat = (chat: ChatEntity) => {
     setChats((prev) => [chat, ...prev]);
-    setActiveChatId(chat.id);
+    // The user may have opened another chat while this one was being created
+    setActiveChatId((active) => (active === null ? chat.id : active));
   };
 
   const handleNewChat = () => openChat(null);

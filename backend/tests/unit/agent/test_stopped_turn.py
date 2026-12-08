@@ -167,3 +167,29 @@ async def test_a_stop_after_the_answer_was_saved_replaces_it_instead_of_adding_o
         "[READY]",
         f"answer: first\n\n{STOPPED_NOTE}",
     ]
+
+
+async def test_a_tool_result_written_after_the_last_checkpoint_does_not_leave_a_tool_call_unanswered():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer, asyncio.Event())
+    config = await turn_config(checkpointer, qa_pair_id=1)
+    await app.ainvoke(
+        {"messages": [question_message("tool please", 1)]},
+        config,
+        interrupt_before=["tools"],
+    )
+    state = await app.aget_state(config)
+    call = state.values["messages"][-1].tool_calls[0]
+    # The tool finished and its result was written, but the stop came before the next checkpoint
+    result = ToolMessage("log", tool_call_id=call["id"], name=call["name"])
+    await checkpointer.aput_writes(
+        state.config, [("messages", [result])], state.tasks[0].id
+    )
+
+    await record_stopped_turn(app, config, 1, "tool please", "")
+
+    messages = await history(app)
+    assert {m.tool_call_id for m in messages if isinstance(m, ToolMessage)} == {
+        call["id"]
+    }
+    assert messages[-1].content == STOPPED_NOTE
