@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState, useRef } from "react";
 import { ChatPlaceholder } from "./ChatPlaceholder/ChatPlaceholder";
 import ChatContent from "./ChatContent/ChatContent";
 import ChatFooter from "./ChatFooter/ChatFooter";
-import { apiCall } from "../../../api/api";
+import { ApiError, apiCall } from "../../../api/api";
 import {
   ChatEntity,
   QAPairEntity,
@@ -40,6 +40,7 @@ export default function ChatView({
   const streamChatIdRef = useRef<number | null>(null);
   const stopRequestedRef = useRef(false);
   const [isStopArmed, setIsStopArmed] = useState<boolean>(true);
+  const stopArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The chat on screen, for async work that started while another chat was open
   const activeChatIdRef = useRef<number | null>(activeChatId);
 
@@ -128,10 +129,15 @@ export default function ChatView({
           method: "GET",
           path: `chats/${activeChatId}?limit=1&offset=0`,
         });
-        if (response.ok && !(await response.json())["is_answering"]) {
+        if (!(await response.json())["is_answering"]) {
           await reloadMessages(activeChatId);
         }
       } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          // The chat was deleted, which also stopped its answer
+          setIsRemoteAnswering(false);
+          return;
+        }
         console.error("Failed to check the answer status:", error);
       }
     }, ANSWER_POLL_MS);
@@ -143,6 +149,7 @@ export default function ChatView({
     if (!activeChatId) {
       setMessages([]);
       setHasMoreOlder(true);
+      setIsRemoteAnswering(false);
       return;
     }
 
@@ -203,7 +210,11 @@ export default function ChatView({
     setErrorMessage(null);
     stopRequestedRef.current = false;
     setIsStopArmed(false);
-    setTimeout(() => setIsStopArmed(true), STOP_ARM_MS);
+    if (stopArmTimerRef.current) clearTimeout(stopArmTimerRef.current);
+    stopArmTimerRef.current = setTimeout(
+      () => setIsStopArmed(true),
+      STOP_ARM_MS,
+    );
 
     // Once the server accepts the request it has changed the chat (new turn, or
     // turns removed by edit and retry), so a failure after that must not restore
@@ -268,6 +279,7 @@ export default function ChatView({
       const textDecoder = new TextDecoder("utf-8");
 
       let isStreamComplete = false;
+      let hasEnded = false;
       let actualQaPairId: number | null = null;
       let buffer = "";
 
@@ -295,6 +307,10 @@ export default function ChatView({
 
               if (data["qa_pair_id"]) {
                 actualQaPairId = data["qa_pair_id"];
+              }
+
+              if (["done", "stopped", "error"].includes(data["event"])) {
+                hasEnded = true;
               }
 
               // Stop was pressed before the server had started the answer
@@ -346,12 +362,24 @@ export default function ChatView({
           }
         }
       }
+
+      if (!hasEnded) {
+        throw new Error("The answer stream closed before the answer ended.");
+      }
     } catch (error) {
       console.error("Error during message streaming:", error);
 
-      if (accepted && chatId) {
+      if (error instanceof ApiError && error.status === 409 && chatId) {
+        // The chat already has an answer running that this view did not start.
+        // Nothing was sent; show that answer so it can be stopped
+        setInputValue(prompt);
+        setErrorMessage("An answer is still being generated in this chat.");
+        reloadMessages(chatId);
+      } else if (accepted && chatId) {
         // The answer keeps running on the server; show the chat as it is there
-        setErrorMessage("Lost the connection to the answer. Reloading the chat.");
+        setErrorMessage(
+          "Lost the connection to the answer. Reloading the chat.",
+        );
         reloadMessages(chatId);
       } else {
         setMessages(snapshot);

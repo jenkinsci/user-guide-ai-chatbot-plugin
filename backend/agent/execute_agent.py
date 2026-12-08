@@ -297,7 +297,6 @@ async def execute_agent(
                 turn,
                 prompt,
                 chat_id,
-                db_session,
                 checkpointer,
                 qa_pair_id,
                 rollback,
@@ -310,20 +309,19 @@ async def record_stopped_agent_turn(
     turn: AgentTurn,
     prompt: str,
     chat_id: int,
-    db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
     qa_pair_id: int,
     rollback: Rollback | None,
     partial_answer: str,
 ) -> None:
     from .agent import Agent
-    from .tools.tools import fetch_context_from_db
 
     try:
         app = turn.app
         if app is None:
-            context = await fetch_context_from_db(chat_id, db_session)
-            app = Agent(chat_id, prompt, context, checkpointer).create_state_graph()
+            # Recording only reads and writes graph state, so the tools' context is not
+            # needed, and the run's database session may be unusable after the stop
+            app = Agent(chat_id, prompt, {}, checkpointer).create_state_graph()
 
         config = turn.config or {
             "configurable": {"thread_id": str(chat_id)},

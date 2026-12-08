@@ -143,16 +143,9 @@ async def stream_answer(
     await db_session.commit()
 
     async def generate_answer(run: ChatRun):
-        # The run outlives this request, so it uses its own database session
-        async with AsyncSessionLocal() as run_session:
-            await answer_question(
-                run,
-                payload.content,
-                chat.id,
-                run_session,
-                agent_checkpointer,
-                rollback,
-            )
+        await answer_question(
+            run, payload.content, chat.id, agent_checkpointer, rollback
+        )
 
     run = request.app.state.chat_runs.start(chat.id, new_qa_pair.id, generate_answer)
 
@@ -168,12 +161,12 @@ async def answer_question(
     run: ChatRun,
     prompt: str,
     chat_id: int,
-    db_session: AsyncSession,
     agent_checkpointer,
     rollback: Rollback | None,
 ):
     """
     Generates the answer for the run's question, streams it as events and saves it.
+    The run outlives the request, so it opens its own database sessions.
     """
     accumulated_answer = ""
 
@@ -182,16 +175,19 @@ async def answer_question(
 
     async def stream_from_agent():
         nonlocal accumulated_answer
-        async for chunk in execute_agent(
-            prompt,
-            chat_id,
-            db_session,
-            agent_checkpointer,
-            run.qa_pair_id,
-            rollback,
-        ):
-            accumulated_answer += chunk
-            run.emit({"event": "chunk", "content": chunk})
+        # A stop can cancel a query on this session midway, which leaves the session
+        # unusable, so the answer is saved with a separate one
+        async with AsyncSessionLocal() as agent_session:
+            async for chunk in execute_agent(
+                prompt,
+                chat_id,
+                agent_session,
+                agent_checkpointer,
+                run.qa_pair_id,
+                rollback,
+            ):
+                accumulated_answer += chunk
+                run.emit({"event": "chunk", "content": chunk})
 
     try:
         stopped = await run.run_agent(stream_from_agent)
@@ -200,12 +196,10 @@ async def answer_question(
 
         # Save whatever partial answer was generated before the crash
         if accumulated_answer:
-            partial_answer = models.AnswerEntity(
-                qa_pair_id=run.qa_pair_id,
-                content=accumulated_answer + "\n[System: Generation interrupted]",
+            await save_answer(
+                run.qa_pair_id,
+                accumulated_answer + "\n[System: Generation interrupted]",
             )
-            db_session.add(partial_answer)
-            await db_session.commit()
 
         run.emit({"event": "error", "detail": "Generation failed"})
         return
@@ -217,11 +211,16 @@ async def answer_question(
     else:
         final_answer = accumulated_answer
 
-    db_session.add(models.AnswerEntity(qa_pair_id=run.qa_pair_id, content=final_answer))
-    await db_session.commit()
+    await save_answer(run.qa_pair_id, final_answer)
 
     # Send a final termination event to close the frontend connection cleanly
     run.emit({"event": "stopped" if stopped else "done"})
+
+
+async def save_answer(qa_pair_id: int, content: str) -> None:
+    async with AsyncSessionLocal() as db_session:
+        db_session.add(models.AnswerEntity(qa_pair_id=qa_pair_id, content=content))
+        await db_session.commit()
 
 
 @router.post("/{qa_pair_id}/retry", response_model=schemas.QAPairResponse)
