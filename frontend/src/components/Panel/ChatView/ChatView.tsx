@@ -17,6 +17,8 @@ interface ChatViewProps {
 
 const QA_PAIR_LIMIT = 10;
 const ANSWER_POLL_MS = 2000;
+// Stop takes the send button's place, so a double click on send must not hit it
+const STOP_ARM_MS = 600;
 
 export default function ChatView({
   activeChatId,
@@ -37,15 +39,22 @@ export default function ChatView({
   const skipResetRef = useRef(false);
   const streamChatIdRef = useRef<number | null>(null);
   const stopRequestedRef = useRef(false);
+  const [isStopArmed, setIsStopArmed] = useState<boolean>(true);
+  // The chat on screen, for async work that started while another chat was open
+  const activeChatIdRef = useRef<number | null>(activeChatId);
+
+  useEffect(() => {
+    activeChatIdRef.current = activeChatId;
+  }, [activeChatId]);
 
   const fetchMessages = useCallback(
-    async (pairOffset: number) => {
+    async (chatId: number, pairOffset: number) => {
       setLoading(true);
 
       try {
         const response = await apiCall({
           method: "GET",
-          path: `chats/${activeChatId}?limit=${QA_PAIR_LIMIT}&offset=${pairOffset}`,
+          path: `chats/${chatId}?limit=${QA_PAIR_LIMIT}&offset=${pairOffset}`,
         });
 
         if (!response.ok) {
@@ -53,6 +62,8 @@ export default function ChatView({
         }
 
         const data = await response.json();
+
+        if (activeChatIdRef.current !== chatId) return;
 
         const newMessages = data["items"]
           .map(
@@ -88,18 +99,24 @@ export default function ChatView({
         setLoading(false);
       }
     },
-    [activeChatId],
+    [],
   );
 
   // Every loaded pair exists on the server, newest first, so the count of loaded
   // pairs is the offset. It stays right after edit and retry replace turns.
-  const onLoadOlder = () => fetchMessages(messages.length);
+  const onLoadOlder = () => {
+    if (activeChatId) fetchMessages(activeChatId, messages.length);
+  };
 
-  const reloadMessages = useCallback(async () => {
-    setMessages([]);
-    setHasMoreOlder(true);
-    await fetchMessages(0);
-  }, [fetchMessages]);
+  const reloadMessages = useCallback(
+    async (chatId: number) => {
+      if (activeChatIdRef.current !== chatId) return;
+      setMessages([]);
+      setHasMoreOlder(true);
+      await fetchMessages(chatId, 0);
+    },
+    [fetchMessages],
+  );
 
   // Show the answer once the server finishes it
   useEffect(() => {
@@ -112,7 +129,7 @@ export default function ChatView({
           path: `chats/${activeChatId}?limit=1&offset=0`,
         });
         if (response.ok && !(await response.json())["is_answering"]) {
-          await reloadMessages();
+          await reloadMessages(activeChatId);
         }
       } catch (error) {
         console.error("Failed to check the answer status:", error);
@@ -135,7 +152,7 @@ export default function ChatView({
     }
 
     setIsRemoteAnswering(false);
-    reloadMessages();
+    reloadMessages(activeChatId);
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChatId]);
@@ -185,6 +202,14 @@ export default function ChatView({
     setIsBotAnswering(true);
     setErrorMessage(null);
     stopRequestedRef.current = false;
+    setIsStopArmed(false);
+    setTimeout(() => setIsStopArmed(true), STOP_ARM_MS);
+
+    // Once the server accepts the request it has changed the chat (new turn, or
+    // turns removed by edit and retry), so a failure after that must not restore
+    // the old view
+    let accepted = false;
+    let chatId: number | null = null;
 
     let snapshot: QAPairEntity[] = [];
 
@@ -197,7 +222,7 @@ export default function ChatView({
       let newChatId;
       if (!activeChatId) newChatId = await createChat(prompt);
 
-      const chatId = newChatId || activeChatId;
+      chatId = newChatId || activeChatId;
       streamChatIdRef.current = chatId;
       const tempQaId = Date.now();
 
@@ -233,6 +258,7 @@ export default function ChatView({
       if (!response.ok) {
         throw new Error(`HTTP Error: ${response.status}`);
       }
+      accepted = true;
 
       if (!response.body) {
         throw new Error("ReadableStream is not supported.");
@@ -323,11 +349,15 @@ export default function ChatView({
     } catch (error) {
       console.error("Error during message streaming:", error);
 
-      setMessages(snapshot);
-
-      setInputValue(prompt);
-
-      setErrorMessage("Failed to send the message. Please try again.");
+      if (accepted && chatId) {
+        // The answer keeps running on the server; show the chat as it is there
+        setErrorMessage("Lost the connection to the answer. Reloading the chat.");
+        reloadMessages(chatId);
+      } else {
+        setMessages(snapshot);
+        setInputValue(prompt);
+        setErrorMessage("Failed to send the message. Please try again.");
+      }
     } finally {
       streamChatIdRef.current = null;
       setIsBotAnswering(false);
@@ -344,7 +374,7 @@ export default function ChatView({
 
     try {
       await requestStop(chatId);
-      if (isRemoteAnswering) await reloadMessages();
+      if (isRemoteAnswering) await reloadMessages(chatId);
     } catch (error) {
       console.error("Failed to stop the answer:", error);
       setErrorMessage("Failed to stop the answer. Please try again.");
@@ -452,6 +482,7 @@ export default function ChatView({
         activeChatId={activeChatId}
         onSendMessage={(prompt) => onSendMessage(prompt)}
         isAnswering={isAnswering}
+        canStop={isStopArmed}
         onStopAnswer={onStopAnswer}
         onUploadContext={onUploadContext}
         inputValue={inputValue}

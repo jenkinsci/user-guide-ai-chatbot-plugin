@@ -336,4 +336,6 @@ async def record_stopped_agent_turn(
 
         await record_stopped_turn(app, config, qa_pair_id, prompt, partial_answer)  # type: ignore[arg-type]
     except Exception as e:
+        # Report it as a failed generation instead of a clean stop: memory may not hold this turn
         print(f"[-] Could not record the stopped turn {qa_pair_id}: {e}")
+        raise

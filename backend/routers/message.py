@@ -86,6 +86,15 @@ async def send_message_stream(
     Standard chat flow using Server-Sent Events (SSE).
     Saves the question, streams the AI reply, and saves the final answer.
     """
+    # Check ownership before taking the chat's lock, so other users cannot create locks
+    owned_chat = select(models.ChatEntity.id).where(
+        models.ChatEntity.id == payload.chat_id,
+        models.ChatEntity.user_id == current_user.id,
+        models.ChatEntity.deleted_at.is_(None),
+    )
+    if (await db_session.execute(owned_chat)).first() is None:
+        raise HTTPException(status_code=404, detail="Chat not found or access denied.")
+
     runs = request.app.state.chat_runs
 
     async with runs.lock(payload.chat_id):

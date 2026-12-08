@@ -118,12 +118,19 @@ async def record_stopped_turn(
     messages = state.values.get("messages", [])
     question = question_message(prompt, qa_pair_id)
 
+    question_in_memory = any(m.id == question.id for m in messages)
+    answer = AIMessage(content=stopped_answer(partial_answer))
+
     updates: list = []
-    if not any(m.id == question.id for m in messages):
+    if not question_in_memory:
         updates.append(question)
+    elif not state.next and isinstance(messages[-1], AIMessage):
+        # The stop landed after the final answer was saved. Replace that answer
+        # (same id) with the stopped one so memory matches what the user sees.
+        answer.id = messages[-1].id
     else:
         updates.extend(_cancelled_tool_results(messages))
-    updates.append(AIMessage(content=stopped_answer(partial_answer)))
+    updates.append(answer)
 
     await app.aupdate_state(
         config, {"messages": updates}, as_node="generate_final_response"

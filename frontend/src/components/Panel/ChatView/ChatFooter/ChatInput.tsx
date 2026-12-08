@@ -6,12 +6,14 @@ import React from "react";
 export default function ChatInput({
   handleSendMessage,
   isAnswering,
+  canStop,
   handleStopAnswer,
   inputValue,
   setInputValue,
 }: {
   handleSendMessage: (prompt: string) => void;
   isAnswering: boolean;
+  canStop: boolean;
   handleStopAnswer: () => void;
   inputValue: string;
   setInputValue: (s: string) => void;
@@ -60,6 +62,7 @@ export default function ChatInput({
           data-cy={isAnswering ? "stop-answer" : "send-message"}
           type={isAnswering ? "button" : "submit"}
           onClick={isAnswering ? handleStopAnswer : undefined}
+          disabled={isAnswering && !canStop}
           color="primary"
           sx={{
             bgcolor: "primary.main",

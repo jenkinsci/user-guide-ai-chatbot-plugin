@@ -5,6 +5,7 @@ export default function ChatFooter({
   activeChatId,
   onSendMessage,
   isAnswering,
+  canStop,
   onStopAnswer,
   onUploadContext,
   inputValue,
@@ -13,6 +14,7 @@ export default function ChatFooter({
   activeChatId: number | null;
   onSendMessage: (prompt: string) => void;
   isAnswering: boolean;
+  canStop: boolean;
   onStopAnswer: () => void;
   onUploadContext: () => Promise<boolean>;
   inputValue: string;
@@ -32,6 +34,7 @@ export default function ChatFooter({
       <ChatInput
         handleSendMessage={onSendMessage}
         isAnswering={isAnswering}
+        canStop={canStop}
         handleStopAnswer={onStopAnswer}
         inputValue={inputValue}
         setInputValue={setInputValue}

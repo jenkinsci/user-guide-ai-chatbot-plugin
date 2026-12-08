@@ -214,18 +214,18 @@ async def soft_delete_chat(
         models.ChatEntity.deleted_at.is_(None),
     )
 
+    execution_result = await db_session.execute(query)
+    target_chat = execution_result.scalars().first()
+
+    if not target_chat:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Chat not found or already deleted.",
+        )
+
     runs = request.app.state.chat_runs
 
     async with runs.lock(chat_id):
-        execution_result = await db_session.execute(query)
-        target_chat = execution_result.scalars().first()
-
-        if not target_chat:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Chat not found or already deleted.",
-            )
-
         # A running answer would write the chat's agent history back after it is removed
         await runs.stop(chat_id)
 

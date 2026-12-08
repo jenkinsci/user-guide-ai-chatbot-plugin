@@ -62,7 +62,8 @@ export default function Message({
 
   const handleConfirmEdit = () => {
     const trimmed = editValue.trim();
-    if (!trimmed || !onEditConfirm) return;
+    // Keep the box open while an answer runs, so the edited text is not lost
+    if (!trimmed || !onEditConfirm || actionsDisabled) return;
     onEditConfirm(message, trimmed);
     setIsEditing(false);
   };
@@ -83,6 +84,7 @@ export default function Message({
           editValue={editValue}
           handleCancelEdit={handleCancelEdit}
           handleConfirmEdit={handleConfirmEdit}
+          confirmDisabled={actionsDisabled}
           setEditValue={setEditValue}
         />
       ) : (

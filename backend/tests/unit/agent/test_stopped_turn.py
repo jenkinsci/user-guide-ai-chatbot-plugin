@@ -152,3 +152,18 @@ async def test_stopping_an_edit_of_the_first_turn_records_it_on_an_empty_history
         "first edited",
         f"partial\n\n{STOPPED_NOTE}",
     ]
+
+
+async def test_a_stop_after_the_answer_was_saved_replaces_it_instead_of_adding_one():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer, asyncio.Event())
+    config = await turn_config(checkpointer, qa_pair_id=1)
+    await app.ainvoke({"messages": [question_message("first", 1)]}, config)
+
+    await record_stopped_turn(app, config, 1, "first", "answer: first")
+
+    assert [m.content for m in await history(app)] == [
+        "first",
+        "[READY]",
+        f"answer: first\n\n{STOPPED_NOTE}",
+    ]
