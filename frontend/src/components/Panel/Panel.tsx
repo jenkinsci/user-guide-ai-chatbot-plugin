@@ -21,21 +21,26 @@ export default function Panel({
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [chats, setChats] = useState<ChatEntity[]>([]);
   const [isListOpen, setIsListOpen] = useState(false);
+  // Changes only when the user opens another chat, so the chat view starts fresh
+  // for it. A chat created by sending the first message keeps the same view.
+  const [chatViewKey, setChatViewKey] = useState(0);
+
+  const openChat = (chatId: number | null) => {
+    if (chatId !== activeChatId) {
+      setActiveChatId(chatId);
+      setChatViewKey((key) => key + 1);
+    }
+    setIsListOpen(false);
+  };
 
   const onCreateChat = (chat: ChatEntity) => {
     setChats((prev) => [chat, ...prev]);
     setActiveChatId(chat.id);
   };
 
-  const handleNewChat = () => {
-    setActiveChatId(null);
-    setIsListOpen(false);
-  };
+  const handleNewChat = () => openChat(null);
 
-  const handleSelectChat = (chat: ChatEntity) => {
-    setActiveChatId(chat.id);
-    setIsListOpen(false);
-  };
+  const handleSelectChat = (chat: ChatEntity) => openChat(chat.id);
 
   return (
     <Drawer
@@ -71,7 +76,11 @@ export default function Panel({
           minHeight: 0,
         }}
       >
-        <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
+        <ChatView
+          key={chatViewKey}
+          activeChatId={activeChatId}
+          onCreateChat={onCreateChat}
+        />
         <ChatList
           chats={chats}
           setChats={setChats}

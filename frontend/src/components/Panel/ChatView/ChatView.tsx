@@ -48,6 +48,20 @@ export default function ChatView({
     activeChatIdRef.current = activeChatId;
   }, [activeChatId]);
 
+  // The view is remounted when the user opens another chat. Its answer keeps
+  // running on the server and shows up again when that chat is opened.
+  const isMountedRef = useRef(false);
+  const streamReaderRef =
+    useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      streamReaderRef.current?.cancel().catch(() => {});
+    };
+  }, []);
+
   const fetchMessages = useCallback(
     async (chatId: number, pairOffset: number) => {
       setLoading(true);
@@ -278,6 +292,12 @@ export default function ChatView({
       const streamReader = response.body.getReader();
       const textDecoder = new TextDecoder("utf-8");
 
+      streamReaderRef.current = streamReader;
+      if (!isMountedRef.current) {
+        await streamReader.cancel();
+        return;
+      }
+
       let isStreamComplete = false;
       let hasEnded = false;
       let actualQaPairId: number | null = null;
@@ -367,6 +387,9 @@ export default function ChatView({
         throw new Error("The answer stream closed before the answer ended.");
       }
     } catch (error) {
+      // The user opened another chat, so the answer is left to the server
+      if (!isMountedRef.current) return;
+
       console.error("Error during message streaming:", error);
 
       if (error instanceof ApiError && error.status === 409 && chatId) {
@@ -388,6 +411,7 @@ export default function ChatView({
       }
     } finally {
       streamChatIdRef.current = null;
+      streamReaderRef.current = null;
       setIsBotAnswering(false);
     }
   };
