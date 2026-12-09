@@ -2,6 +2,9 @@ import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from fastapi import HTTPException
+
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -71,3 +74,30 @@ async def test_a_failed_cleanup_leaves_the_chat_so_delete_can_be_retried():
     await soft_delete_chat(5, request, db_session, user)
     assert chat.deleted_at is not None
     assert checkpointer.adelete_thread.await_count == 2
+
+
+async def test_a_delete_that_waited_for_another_delete_reports_the_chat_as_gone():
+    checkpointer = AsyncMock()
+    chat = SimpleNamespace(deleted_at=None)
+    result = MagicMock()
+    result.scalars.return_value.first.return_value = chat
+    db_session = AsyncMock()
+    db_session.execute.return_value = result
+
+    async def refresh(entity):
+        # The first delete committed while this one waited for the lock
+        entity.deleted_at = "earlier"
+
+    db_session.refresh.side_effect = refresh
+    request = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(agent_checkpointer=checkpointer, chat_runs=ChatRuns())
+        )
+    )
+
+    with pytest.raises(HTTPException) as error:
+        await soft_delete_chat(5, request, db_session, SimpleNamespace(id="user"))
+
+    assert error.value.status_code == 404
+    assert chat.deleted_at == "earlier"
+    checkpointer.adelete_thread.assert_not_called()
