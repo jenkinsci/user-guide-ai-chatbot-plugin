@@ -48,8 +48,11 @@ describe("Chat Interactions: Send, Edit, Retry Message and Upload Context", () =
       "be.visible",
     );
 
-    // Open edit message
-    cy.get('[data-cy="edit-button"]').last().click({ force: true });
+    // Open edit message, which is enabled once the answer has finished
+    cy.get('[data-cy="edit-button"]')
+      .last()
+      .should("not.be.disabled")
+      .click({ force: true });
 
     // Write new prompt
     cy.get('[data-cy="edit-input"]')
