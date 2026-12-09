@@ -108,6 +108,10 @@ async def get_chat_history(
     )
     total_messages = (await db_session.execute(count_query)).scalar_one()
 
+    # Read before the history, so an answer that finishes in between is still
+    # reported as running and the client polls again for it
+    was_answering = request.app.state.chat_runs.is_answering(chat_id)
+
     # Fetch the paginated QA pairs
     history_query = (
         select(models.QAPairEntity)
@@ -131,7 +135,7 @@ async def get_chat_history(
         total_items=total_messages,
         limit=limit,
         offset=offset,
-        is_answering=request.app.state.chat_runs.is_answering(chat_id),
+        is_answering=was_answering or request.app.state.chat_runs.is_answering(chat_id),
     )
 
 
