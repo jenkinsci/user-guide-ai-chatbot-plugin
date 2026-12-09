@@ -295,7 +295,8 @@ async def retry_message(
             target_timestamp=target_qa.created_at,
         )
 
-        # Reuse the /send logic by calling the endpoint function directly
+        # Starts the answer under the held lock. The busy check in /send is skipped
+        # because the running answer was stopped above
         retry_payload = schemas.MessageSendRequest(
             chat_id=target_qa.chat_id, content=original_question_text
         )
@@ -364,7 +365,8 @@ async def edit_message(
             target_timestamp=target_qa.created_at,
         )
 
-        # Reuse the /send logic by calling the endpoint function directly
+        # Starts the answer under the held lock. The busy check in /send is skipped
+        # because the running answer was stopped above
         edit_payload = schemas.MessageSendRequest(
             chat_id=target_qa.chat_id, content=payload.new_content
         )
