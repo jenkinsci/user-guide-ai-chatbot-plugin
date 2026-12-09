@@ -444,6 +444,17 @@ export default function ChatView({
           "Lost the connection to the answer. Reloading the chat.",
         );
         await reloadMessages(chatId);
+      } else if (
+        error instanceof ApiError &&
+        error.status === 404 &&
+        request &&
+        chatId
+      ) {
+        // Another tab already replaced or removed this turn, so the snapshot is stale
+        setErrorMessage(
+          "This message was changed or removed elsewhere. Reloading the chat.",
+        );
+        await reloadMessages(chatId);
       } else {
         setMessages(snapshot);
         setInputValue(prompt);
