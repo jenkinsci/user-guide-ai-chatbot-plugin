@@ -43,6 +43,8 @@ export default function ChatView({
   const stopArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The chat on screen, for async work that started while another chat was open
   const activeChatIdRef = useRef<number | null>(activeChatId);
+  // The sent pair shown before the server has given it an id
+  const unconfirmedQaIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
@@ -117,10 +119,14 @@ export default function ChatView({
     [],
   );
 
-  // Every loaded pair exists on the server, newest first, so the count of loaded
-  // pairs is the offset. It stays right after edit and retry replace turns.
+  // Every loaded pair with a server id exists on the server, newest first, so
+  // their count is the offset. It stays right after edit and retry replace turns.
   const onLoadOlder = () => {
-    if (activeChatId) fetchMessages(activeChatId, messages.length);
+    if (!activeChatId) return;
+    const confirmedPairs = messages.filter(
+      (m) => m.id !== unconfirmedQaIdRef.current,
+    ).length;
+    fetchMessages(activeChatId, confirmedPairs);
   };
 
   const reloadMessages = useCallback(
@@ -267,6 +273,7 @@ export default function ChatView({
         },
       });
 
+      unconfirmedQaIdRef.current = tempQaId;
       setMessages((prev) => [...prev, optimisticQaPair]);
 
       const response = await apiCall(
@@ -327,6 +334,7 @@ export default function ChatView({
 
               if (data["qa_pair_id"]) {
                 actualQaPairId = data["qa_pair_id"];
+                unconfirmedQaIdRef.current = null;
               }
 
               if (["done", "stopped", "error"].includes(data["event"])) {
@@ -386,6 +394,7 @@ export default function ChatView({
       if (!hasEnded) {
         throw new Error("The answer stream closed before the answer ended.");
       }
+
     } catch (error) {
       // The user opened another chat, so the answer is left to the server
       if (!isMountedRef.current) return;
@@ -410,6 +419,7 @@ export default function ChatView({
         setErrorMessage("Failed to send the message. Please try again.");
       }
     } finally {
+      unconfirmedQaIdRef.current = null;
       streamChatIdRef.current = null;
       streamReaderRef.current = null;
       setIsBotAnswering(false);
