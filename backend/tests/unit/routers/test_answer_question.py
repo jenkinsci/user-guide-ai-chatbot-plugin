@@ -32,3 +32,23 @@ async def test_a_stop_while_the_agent_session_closes_keeps_the_complete_answer(
     await answering
 
     assert saved == ["full answer"]
+
+
+async def test_a_failure_before_any_text_still_saves_an_answer(monkeypatch):
+    saved = []
+
+    async def failing_agent(*args):
+        raise ConnectionError("checkpointer down")
+        yield
+
+    async def save_answer(qa_pair_id, content):
+        saved.append(content)
+
+    monkeypatch.setattr(message, "AsyncSessionLocal", SlowClosingSession)
+    monkeypatch.setattr(message, "execute_agent", failing_agent)
+    monkeypatch.setattr(message, "save_answer", save_answer)
+
+    run = ChatRun(1, 10)
+    await message.answer_question(run, "q", 1, None, None)
+
+    assert saved == ["[System: Generation interrupted]"]

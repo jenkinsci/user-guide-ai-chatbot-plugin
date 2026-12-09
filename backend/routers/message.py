@@ -202,12 +202,13 @@ async def answer_question(
     except Exception as streaming_error:
         print(f"[-] Streaming interrupted: {streaming_error}")
 
-        # Save whatever partial answer was generated before the crash
-        if accumulated_answer:
-            await save_answer(
-                run.qa_pair_id,
-                accumulated_answer + "\n[System: Generation interrupted]",
-            )
+        # Save whatever partial answer was generated before the crash, so the
+        # question is never left without an answer
+        await save_answer(
+            run.qa_pair_id,
+            (accumulated_answer + "\n" if accumulated_answer else "")
+            + "[System: Generation interrupted]",
+        )
 
         run.emit({"event": "error", "detail": "Generation failed"})
         return
