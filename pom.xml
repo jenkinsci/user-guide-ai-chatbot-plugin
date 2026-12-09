@@ -11,8 +11,8 @@
 
   <artifactId>user-guide-ai-chatbot</artifactId>
   <version>${revision}.${changelist}</version>
-  <name>User Guide AI Chatbot Plugin</name>
   <packaging>hpi</packaging>
+  <name>User Guide AI Chatbot Plugin</name>
   <url>https://github.com/jenkinsci/${project.artifactId}-plugin</url>
   <licenses>
     <license>
