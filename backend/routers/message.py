@@ -8,7 +8,12 @@ from sqlalchemy.orm import selectinload
 from fastapi.responses import StreamingResponse
 from sqlalchemy import update
 from agent.execute_agent import execute_agent
-from agent.history import Rollback, find_rollback_point, stopped_answer
+from agent.history import (
+    Rollback,
+    find_rollback_point,
+    rewind_memory,
+    stopped_answer,
+)
 from services.runs import ChatRun
 import models
 import schemas
@@ -274,6 +279,14 @@ async def retry_message(
             request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
         )
 
+        # Memory is rewound before the turns are removed from the chat. If a later
+        # step fails, the agent forgets turns the user still sees, which is safer
+        # than remembering turns the user removed. Retrying the request fixes it.
+        if rollback is not None:
+            await rewind_memory(
+                request.app.state.agent_checkpointer, target_qa.chat_id, rollback
+            )
+
         # Soft delete this QA Pair and everything that came after it
         await soft_delete_subsequent_history(
             db_session=db_session,
@@ -334,6 +347,14 @@ async def edit_message(
         rollback = await find_rollback_point(
             request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
         )
+
+        # Memory is rewound before the turns are removed from the chat. If a later
+        # step fails, the agent forgets turns the user still sees, which is safer
+        # than remembering turns the user removed. Retrying the request fixes it.
+        if rollback is not None:
+            await rewind_memory(
+                request.app.state.agent_checkpointer, target_qa.chat_id, rollback
+            )
 
         # Soft delete this QA Pair and everything that came after it
         await soft_delete_subsequent_history(

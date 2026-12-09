@@ -2,7 +2,12 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 
-from agent.history import Rollback, apply_history_options, find_rollback_point
+from agent.history import (
+    Rollback,
+    apply_history_options,
+    find_rollback_point,
+    rewind_memory,
+)
 
 CHAT_ID = 7
 
@@ -109,3 +114,28 @@ async def test_send_only_tags_the_run():
 
     assert config["metadata"]["qa_pair_id"] == 9
     assert "checkpoint_id" not in config["configurable"]
+
+
+async def test_a_rewind_keeps_removed_turns_out_even_if_the_edit_run_never_saves():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+    await run_turn(app, checkpointer, "secret", qa_pair_id=2)
+
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=2)
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+    # The edit's run failed before it saved anything; the user sends again
+    await run_turn(app, checkpointer, "next", qa_pair_id=4)
+
+    assert await history(app) == ["first", "echo: first", "next", "echo: next"]
+
+
+async def test_rewinding_to_before_the_first_turn_empties_the_memory():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "secret", qa_pair_id=1)
+
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=1)
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+
+    assert await history(app) == []

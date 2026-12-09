@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
 STOPPED_NOTE = "[Stopped by the user]"
@@ -81,6 +82,39 @@ async def apply_history_options(
         await checkpointer.adelete_thread(str(chat_id))
     else:
         execution_config["configurable"]["checkpoint_id"] = rollback.checkpoint_id
+
+
+async def rewind_memory(
+    checkpointer: BaseCheckpointSaver, chat_id: int, rollback: Rollback
+) -> None:
+    """
+    Makes the rollback point the latest state of the chat's agent memory, so the
+    removed turns stay out of it even if the run that follows fails before saving.
+    """
+    if rollback.checkpoint_id is None:
+        await checkpointer.adelete_thread(str(chat_id))
+        return
+
+    # Copying a checkpoint only needs the agent's state shape, not its nodes, so
+    # this does not build the agent and its LLM clients
+    graph = StateGraph(MessagesState)
+    graph.add_node("noop", lambda state: {})
+    graph.add_edge(START, "noop")
+    graph.add_edge("noop", END)
+    app = graph.compile(checkpointer=checkpointer)
+
+    # Copies the rollback checkpoint as the newest one in the thread
+    await app.aupdate_state(
+        {
+            "configurable": {
+                "thread_id": str(chat_id),
+                "checkpoint_ns": "",
+                "checkpoint_id": rollback.checkpoint_id,
+            }
+        },
+        None,
+        as_node="__copy__",
+    )
 
 
 async def record_stopped_turn(
