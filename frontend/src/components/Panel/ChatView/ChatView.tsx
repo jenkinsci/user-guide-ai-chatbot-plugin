@@ -45,6 +45,9 @@ export default function ChatView({
   const activeChatIdRef = useRef<number | null>(activeChatId);
   // The sent pair shown before the server has given it an id
   const unconfirmedQaIdRef = useRef<number | null>(null);
+  // Bumped by every reload, so history requests started before it are ignored
+  const fetchGenerationRef = useRef(0);
+  const isPollingRef = useRef(false);
 
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
@@ -64,8 +67,14 @@ export default function ChatView({
     };
   }, []);
 
+  // A reload replaces the list in one step instead of emptying it first, so the
+  // loaded turns (and any question being edited) stay on screen meanwhile
   const fetchMessages = useCallback(
-    async (chatId: number, pairOffset: number) => {
+    async (chatId: number, pairOffset: number, replace = false) => {
+      const generation = fetchGenerationRef.current;
+      const isCurrent = () =>
+        generation === fetchGenerationRef.current &&
+        activeChatIdRef.current === chatId;
       setLoading(true);
 
       try {
@@ -80,7 +89,7 @@ export default function ChatView({
 
         const data = await response.json();
 
-        if (activeChatIdRef.current !== chatId) return;
+        if (!isCurrent()) return;
 
         const newMessages = data["items"]
           .map(
@@ -98,6 +107,12 @@ export default function ChatView({
           setIsRemoteAnswering(Boolean(data["is_answering"]));
         }
 
+        if (replace) {
+          setHasMoreOlder(newMessages.length === QA_PAIR_LIMIT);
+          setMessages(newMessages);
+          return;
+        }
+
         if (newMessages.length < QA_PAIR_LIMIT) {
           setHasMoreOlder(false);
         }
@@ -110,10 +125,12 @@ export default function ChatView({
           ];
         });
       } catch (error) {
+        if (!isCurrent()) return;
         console.error("Failed to fetch older messages:", error);
         setErrorMessage("Failed to load chat history. Please try again.");
       } finally {
-        setLoading(false);
+        // A newer reload is still loading
+        if (generation === fetchGenerationRef.current) setLoading(false);
       }
     },
     [],
@@ -122,7 +139,7 @@ export default function ChatView({
   // Every loaded pair with a server id exists on the server, newest first, so
   // their count is the offset. It stays right after edit and retry replace turns.
   const onLoadOlder = () => {
-    if (!activeChatId) return;
+    if (!activeChatId || loading) return;
     const confirmedPairs = messages.filter(
       (m) => m.id !== unconfirmedQaIdRef.current,
     ).length;
@@ -132,9 +149,8 @@ export default function ChatView({
   const reloadMessages = useCallback(
     async (chatId: number) => {
       if (activeChatIdRef.current !== chatId) return;
-      setMessages([]);
-      setHasMoreOlder(true);
-      await fetchMessages(chatId, 0);
+      fetchGenerationRef.current += 1;
+      await fetchMessages(chatId, 0, true);
     },
     [fetchMessages],
   );
@@ -144,6 +160,9 @@ export default function ChatView({
     if (!isRemoteAnswering || !activeChatId) return;
 
     const interval = setInterval(async () => {
+      // A slow check must not overlap the next one
+      if (isPollingRef.current) return;
+      isPollingRef.current = true;
       try {
         const response = await apiCall({
           method: "GET",
@@ -159,6 +178,8 @@ export default function ChatView({
           return;
         }
         console.error("Failed to check the answer status:", error);
+      } finally {
+        isPollingRef.current = false;
       }
     }, ANSWER_POLL_MS);
 
@@ -403,7 +424,7 @@ export default function ChatView({
       // The streamed text may not match what was saved, so show the server's copy
       if (generationError && isMountedRef.current) {
         setErrorMessage(`${generationError}. Reloading the chat.`);
-        reloadMessages(chatId!);
+        await reloadMessages(chatId!);
       }
     } catch (error) {
       // The user opened another chat, so the answer is left to the server
@@ -416,13 +437,13 @@ export default function ChatView({
         // Nothing was sent; show that answer so it can be stopped
         setInputValue(prompt);
         setErrorMessage("An answer is still being generated in this chat.");
-        reloadMessages(chatId);
+        await reloadMessages(chatId);
       } else if (accepted && chatId) {
         // The answer keeps running on the server; show the chat as it is there
         setErrorMessage(
           "Lost the connection to the answer. Reloading the chat.",
         );
-        reloadMessages(chatId);
+        await reloadMessages(chatId);
       } else {
         setMessages(snapshot);
         setInputValue(prompt);
