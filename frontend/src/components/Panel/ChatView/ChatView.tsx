@@ -307,6 +307,7 @@ export default function ChatView({
 
       let isStreamComplete = false;
       let hasEnded = false;
+      let generationError: string | null = null;
       let actualQaPairId: number | null = null;
       let buffer = "";
 
@@ -339,6 +340,10 @@ export default function ChatView({
 
               if (["done", "stopped", "error"].includes(data["event"])) {
                 hasEnded = true;
+              }
+
+              if (data["event"] === "error") {
+                generationError = data["detail"] || "Generation failed";
               }
 
               // Stop was pressed before the server had started the answer
@@ -395,6 +400,11 @@ export default function ChatView({
         throw new Error("The answer stream closed before the answer ended.");
       }
 
+      // The streamed text may not match what was saved, so show the server's copy
+      if (generationError && isMountedRef.current) {
+        setErrorMessage(`${generationError}. Reloading the chat.`);
+        reloadMessages(chatId!);
+      }
     } catch (error) {
       // The user opened another chat, so the answer is left to the server
       if (!isMountedRef.current) return;
