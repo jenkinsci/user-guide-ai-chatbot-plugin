@@ -267,6 +267,8 @@
 <section id="end-to-end-tests-cypress">
 <h2>End-to-End Tests (Cypress)<a class="headerlink" href="#end-to-end-tests-cypress" title="Link to this heading">¶</a></h2>
 <p>These tests verify the overall functionality of the application.</p>
+<p>The E2E Docker image uses Java 21 for both the Maven build and the Jenkins
+runtime. The Java version installed on the host does not affect these stages.</p>
 <p>To run the E2E tests, go to the project’s root folder and run:</p>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Run the complete E2E test suite using Docker</span>
 docker<span class="w"> </span>compose<span class="w"> </span>-f<span class="w"> </span>docker-compose.e2e.yml<span class="w"> </span>up<span class="w"> </span>--abort-on-container-exit<span class="w"> </span>--exit-code-from<span class="w"> </span>e2e_runner
