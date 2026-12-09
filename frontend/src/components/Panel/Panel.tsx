@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Box, Drawer } from "@mui/material";
 import Header from "./Header/Header";
 import type { ChatEntity } from "../../models/models";
@@ -24,19 +24,24 @@ export default function Panel({
   // Changes only when the user opens another chat, so the chat view starts fresh
   // for it. A chat created by sending the first message keeps the same view.
   const [chatViewKey, setChatViewKey] = useState(0);
+  const chatViewKeyRef = useRef(0);
 
   const openChat = (chatId: number | null) => {
     if (chatId !== activeChatId) {
       setActiveChatId(chatId);
-      setChatViewKey((key) => key + 1);
+      chatViewKeyRef.current += 1;
+      setChatViewKey(chatViewKeyRef.current);
     }
     setIsListOpen(false);
   };
 
-  const onCreateChat = (chat: ChatEntity) => {
+  const onCreateChat = (chat: ChatEntity, viewKey: number) => {
     setChats((prev) => [chat, ...prev]);
-    // The user may have opened another chat while this one was being created
-    setActiveChatId((active) => (active === null ? chat.id : active));
+    // The user may have opened another chat, or a new one, while this one was
+    // being created, so only the view that created it opens it
+    if (viewKey === chatViewKeyRef.current) {
+      setActiveChatId((active) => (active === null ? chat.id : active));
+    }
   };
 
   const handleNewChat = () => openChat(null);
@@ -80,7 +85,7 @@ export default function Panel({
         <ChatView
           key={chatViewKey}
           activeChatId={activeChatId}
-          onCreateChat={onCreateChat}
+          onCreateChat={(chat) => onCreateChat(chat, chatViewKey)}
         />
         <ChatList
           chats={chats}
