@@ -11,6 +11,8 @@ import { copyText } from "./copyText";
 interface QuestionMessageProps {
   message: QuestionEntity;
   onEditConfirm: (message: QuestionEntity, newText: string) => void;
+  // Opens the edit box with this text, from an edit of this question that failed
+  failedEditText?: string;
   onRetry?: never;
 }
 
@@ -18,6 +20,7 @@ interface AnswerMessageProps {
   message: AnswerEntity;
   onRetry: () => void;
   onEditConfirm?: never;
+  failedEditText?: never;
 }
 
 export type MessageProps = (QuestionMessageProps | AnswerMessageProps) & {
@@ -36,12 +39,13 @@ export default function Message({
   message,
   onRetry,
   onEditConfirm,
+  failedEditText,
   actionsDisabled = false,
 }: MessageProps) {
   const isUser = message instanceof QuestionEntity;
   const [copied, setCopied] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState(message.content);
+  const [isEditing, setIsEditing] = useState(failedEditText !== undefined);
+  const [editValue, setEditValue] = useState(failedEditText ?? message.content);
 
   const handleCopy = async () => {
     if (await copyText(message.content)) {

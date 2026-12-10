@@ -35,9 +35,16 @@ export default function ChatView({
   const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // An edit that failed before the server took it, reopened with its text
+  const [failedEdit, setFailedEdit] = useState<{
+    questionId: number;
+    text: string;
+  } | null>(null);
 
   const skipResetRef = useRef(false);
   const streamChatIdRef = useRef<number | null>(null);
+  // The turn being streamed, known once the server has started its answer
+  const streamQaPairIdRef = useRef<number | null>(null);
   const stopRequestedRef = useRef(false);
   const [isStopArmed, setIsStopArmed] = useState<boolean>(true);
   const stopArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -246,10 +253,12 @@ export default function ChatView({
     return newChat.id;
   };
 
-  const requestStop = async (chatId: number) => {
+  // Stops only the answer of qaPairId, so a stop that arrives after another tab
+  // replaced that answer does not stop the new one
+  const requestStop = async (chatId: number, qaPairId: number) => {
     const response = await apiCall({
       method: "POST",
-      path: `chats/${chatId}/stop`,
+      path: `chats/${chatId}/stop?qa_pair_id=${qaPairId}`,
     });
     if (!response.ok) {
       throw new Error(`HTTP Error: ${response.status}`);
@@ -258,12 +267,15 @@ export default function ChatView({
 
   const onSendMessage = async (
     prompt: string,
-    customRollbackState?: QAPairEntity[],
+    rollbackSnapshot?: { messages: QAPairEntity[] },
     request?: { method: "POST" | "PUT"; path: string; payload?: object },
+    editedQuestionId?: number,
   ) => {
     if (!prompt.trim() || isAnswering) return;
 
     setInputValue("");
+    // Edit and retry remove turns, so a reopened edit box would be out of date
+    if (request) setFailedEdit(null);
     setIsBotAnswering(true);
     setErrorMessage(null);
     stopRequestedRef.current = false;
@@ -280,7 +292,9 @@ export default function ChatView({
     let accepted = false;
     let chatId: number | null = null;
 
-    let snapshot: QAPairEntity[] = [];
+    // React may run state updaters later than the call, so the snapshot is filled
+    // by one and restored by another, which runs after it
+    const snapshot = rollbackSnapshot ?? { messages: [] };
 
     try {
       // A history reload replaces the whole list, so it has to land before the new
@@ -313,10 +327,12 @@ export default function ChatView({
         }
       }
 
-      setMessages((prev) => {
-        snapshot = customRollbackState || [...prev];
-        return prev;
-      });
+      if (!rollbackSnapshot) {
+        setMessages((prev) => {
+          snapshot.messages = [...prev];
+          return prev;
+        });
+      }
 
       let newChatId;
       if (!activeChatId) newChatId = await createChat(prompt);
@@ -403,6 +419,7 @@ export default function ChatView({
 
               if (data["qa_pair_id"]) {
                 actualQaPairId = data["qa_pair_id"];
+                streamQaPairIdRef.current = actualQaPairId;
                 unconfirmedQaIdRef.current = null;
               }
 
@@ -415,8 +432,12 @@ export default function ChatView({
               }
 
               // Stop was pressed before the server had started the answer
-              if (data["event"] === "started" && stopRequestedRef.current) {
-                requestStop(chatId!).catch((error) =>
+              if (
+                data["event"] === "started" &&
+                stopRequestedRef.current &&
+                actualQaPairId !== null
+              ) {
+                requestStop(chatId!, actualQaPairId).catch((error) =>
                   console.error("Failed to stop the answer:", error),
                 );
               }
@@ -502,14 +523,24 @@ export default function ChatView({
           "This message was changed or removed elsewhere. Reloading the chat.",
         );
         await reloadMessages(chatId);
+      } else if (request && chatId) {
+        // The request may still have reached the server, so the restored turns are
+        // checked against it. An edit's text goes back into its own edit box.
+        setMessages(() => snapshot.messages);
+        if (editedQuestionId !== undefined) {
+          setFailedEdit({ questionId: editedQuestionId, text: prompt });
+        }
+        setErrorMessage("Failed to send the message. Please try again.");
+        await reloadMessages(chatId);
       } else {
-        setMessages(snapshot);
+        setMessages(() => snapshot.messages);
         setInputValue(prompt);
         setErrorMessage("Failed to send the message. Please try again.");
       }
     } finally {
       unconfirmedQaIdRef.current = null;
       streamChatIdRef.current = null;
+      streamQaPairIdRef.current = null;
       streamReaderRef.current = null;
       setIsBotAnswering(false);
     }
@@ -529,8 +560,14 @@ export default function ChatView({
     const chatId = streamChatIdRef.current ?? activeChatId;
     if (!chatId) return;
 
+    // The answer this view streams, or else the running one, which is the newest turn
+    const qaPairId = streamChatIdRef.current
+      ? streamQaPairIdRef.current
+      : (messages[messages.length - 1]?.id ?? null);
+    if (qaPairId === null) return;
+
     try {
-      await requestStop(chatId);
+      await requestStop(chatId, qaPairId);
       if (isRemoteAnswering) await reloadMessages(chatId);
     } catch (error) {
       console.error("Failed to stop the answer:", error);
@@ -544,21 +581,26 @@ export default function ChatView({
     const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
     if (qaPairId === undefined) return;
 
-    let snapshot: QAPairEntity[] = [];
+    const snapshot = { messages: [] as QAPairEntity[] };
 
     setMessages((prev) => {
-      snapshot = [...prev];
+      snapshot.messages = [...prev];
       const targetIndex = prev.findIndex((m) => m.question.id === question.id);
 
       if (targetIndex === -1) return prev;
       return prev.slice(0, targetIndex);
     });
 
-    await onSendMessage(newText, snapshot, {
-      method: "PUT",
-      path: `messages/${qaPairId}/edit`,
-      payload: { new_content: newText },
-    });
+    await onSendMessage(
+      newText,
+      snapshot,
+      {
+        method: "PUT",
+        path: `messages/${qaPairId}/edit`,
+        payload: { new_content: newText },
+      },
+      question.id,
+    );
   };
 
   const onRetryMessage = async (question: QuestionEntity) => {
@@ -566,10 +608,10 @@ export default function ChatView({
     const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
     if (qaPairId === undefined) return;
 
-    let snapshot: QAPairEntity[] = [];
+    const snapshot = { messages: [] as QAPairEntity[] };
 
     setMessages((prev) => {
-      snapshot = [...prev];
+      snapshot.messages = [...prev];
       const targetIndex = prev.findIndex((m) => m.question.id === question.id);
 
       if (targetIndex === -1) return prev;
@@ -631,6 +673,7 @@ export default function ChatView({
           isAnswering={isAnswering}
           onEditMessage={onEditMessage}
           onRetryMessage={onRetryMessage}
+          failedEdit={failedEdit}
           isLoadingOlder={loading}
           hasMoreOlder={hasMoreOlder}
           onLoadOlder={onLoadOlder}
