@@ -216,7 +216,7 @@ def create_mock_tools(dummy_context_data: dict) -> list:
         """
         return dummy_context_data.get("get_workspace_file", "File not found.")
 
-    return [
+    tools = [
         fetch_from_vectordb,
         get_general_jenkins_context,
         get_installed_plugin_list,
@@ -225,3 +225,6 @@ def create_mock_tools(dummy_context_data: dict) -> list:
         get_workspace_tree,
         get_workspace_file,
     ]
+    for mock_tool in tools:
+        mock_tool.metadata = {"read_only": True}
+    return tools
