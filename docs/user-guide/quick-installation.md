@@ -36,8 +36,8 @@ Change the following vars:
 
 ```bash
 ########### JENKINS ############
-JENKINS_URL="http://localhost:8080/jenkins" # Url of the jenkins instance
-JWT_SECRET_KEY="your-secret-key"
+JENKINS_URL="http://host.docker.internal:8080" # Url of the jenkins instance, as seen from the backend container
+JWT_SECRET_KEY="your-secret-key" # openssl rand -hex 32
 
 ########### AGENT ############
 ROUTER_LLM_PROVIDER="groq"
@@ -50,8 +50,15 @@ FINAL_LLM_MODEL_NAME = "openai/gpt-oss-20b"
 FINAL_LLM_BASE_URL = "https://api.groq.com/openai/v1/"
 FINAL_LLM_API_KEY = "your-secret-key"
 
+########### RERANKER ############
+ENABLE_RERANKING="False"
+
 # ... rest unchanged
 ```
+
+The backend runs in Docker, so `localhost` there is the backend container and not your machine. `host.docker.internal` points to the machine running Docker. If you start Jenkins with `mvn hpi:run`, add `/jenkins` at the end of the URL.
+
+Reranking is on in the example file and points to a reranker server that won't exist on your network, so every docs search waits about 75 seconds before giving up on it. Keep it off unless you run one, see [Configuration](configuration.md).
 
 ### 6. Setup in Jenkins
 
@@ -59,9 +66,9 @@ Go in Manage Jenkins > System, scroll until you find the section "AI Chatbot Set
 
 Set the following vars: 
 
-**Backend URL** -> has to be the url of the FastAPI backend server, if hosted on the same machine set "http://127.0.0.1:8000/".
+**Backend URL** -> has to be the url of the FastAPI backend server, if hosted on the same machine set "http://127.0.0.1:8000/". If Jenkins itself runs in a Docker container, use "http://host.docker.internal:8000/" instead (on Linux, start the Jenkins container with `--add-host=host.docker.internal:host-gateway`).
 
-**API Key Credential** -> has to be the same value of the JWT_SECRET_KEY env var
+**API Key Credential** -> click **Add**, choose **Secret text** and paste the value of `JWT_SECRET_KEY` as the secret. Then pick the new credential in the dropdown, it isn't selected automatically.
 
 
 ### 7. Run the project
@@ -81,11 +88,11 @@ The vector db starts empty, so until you load some data the chatbot answers with
 docker exec fastapi_backend python -m data.manager --sources jenkins_docs
 ```
 
-This takes a while (around 45 minutes on a laptop), let it finish before using the chatbot. To load other sources like plugin docs or Discourse topics, see [Configuration](configuration.md).
+This takes a while (20 to 45 minutes on a laptop), let it finish before using the chatbot. To load other sources like plugin docs or Discourse topics, see [Configuration](configuration.md).
 
-### 9. Restart Jenkins
+### 9. Open the chatbot
 
-Now restart Jenkins, you should be able to see the button to open chatbot panel at the bottom right of the screen.
+Go back to Jenkins, you should be able to see the button to open chatbot panel at the bottom right of the screen. If it isn't there, restart Jenkins.
 
 ![Open panel button](../../_static/images/ai-chatbot-button.png)
 
