@@ -47,6 +47,12 @@ export default function ChatView({
   const unconfirmedQaIdRef = useRef<number | null>(null);
   // Bumped by every reload, so history requests started before it are ignored
   const fetchGenerationRef = useRef(0);
+  // The reload in flight, which a send waits for so it cannot replace the new turn
+  const pendingReloadRef = useRef<Promise<void> | null>(null);
+  // Cancels a send that is still waiting for that reload, used by Stop
+  const cancelWaitingSendRef = useRef<(() => void) | null>(null);
+  // What the latest history load said, read by a send right after it waited
+  const isRemoteAnsweringRef = useRef(false);
   const isPollingRef = useRef(false);
 
   useEffect(() => {
@@ -104,7 +110,8 @@ export default function ChatView({
           .reverse();
 
         if (pairOffset === 0) {
-          setIsRemoteAnswering(Boolean(data["is_answering"]));
+          isRemoteAnsweringRef.current = Boolean(data["is_answering"]);
+          setIsRemoteAnswering(isRemoteAnsweringRef.current);
         }
 
         if (replace) {
@@ -150,7 +157,14 @@ export default function ChatView({
     async (chatId: number) => {
       if (activeChatIdRef.current !== chatId) return;
       fetchGenerationRef.current += 1;
-      await fetchMessages(chatId, 0, true);
+      const reload = fetchMessages(chatId, 0, true);
+      pendingReloadRef.current = reload;
+      try {
+        await reload;
+      } finally {
+        if (pendingReloadRef.current === reload)
+          pendingReloadRef.current = null;
+      }
     },
     [fetchMessages],
   );
@@ -174,6 +188,7 @@ export default function ChatView({
       } catch (error) {
         if (error instanceof ApiError && error.status === 404) {
           // The chat was deleted, which also stopped its answer
+          isRemoteAnsweringRef.current = false;
           setIsRemoteAnswering(false);
           return;
         }
@@ -190,6 +205,7 @@ export default function ChatView({
     if (!activeChatId) {
       setMessages([]);
       setHasMoreOlder(true);
+      isRemoteAnsweringRef.current = false;
       setIsRemoteAnswering(false);
       return;
     }
@@ -199,6 +215,7 @@ export default function ChatView({
       return;
     }
 
+    isRemoteAnsweringRef.current = false;
     setIsRemoteAnswering(false);
     reloadMessages(activeChatId);
 
@@ -265,12 +282,42 @@ export default function ChatView({
 
     let snapshot: QAPairEntity[] = [];
 
-    setMessages((prev) => {
-      snapshot = customRollbackState || [...prev];
-      return prev;
-    });
-
     try {
+      // A history reload replaces the whole list, so it has to land before the new
+      // turn is added, e.g. a send right after the chat was opened. Stop cancels
+      // the send while it waits, which is also the way out if the reload hangs.
+      let waited = false;
+      while (pendingReloadRef.current) {
+        const pendingReload = pendingReloadRef.current;
+        const reloadLanded = await new Promise<boolean>((resolve) => {
+          cancelWaitingSendRef.current = () => resolve(false);
+          pendingReload.then(
+            () => resolve(true),
+            () => resolve(true),
+          );
+        });
+        cancelWaitingSendRef.current = null;
+
+        if (!reloadLanded) {
+          setInputValue(prompt);
+          return;
+        }
+        waited = true;
+      }
+      if (waited) {
+        if (isRemoteAnsweringRef.current) {
+          // Same as a 409: nothing is sent, the running answer is shown instead
+          setInputValue(prompt);
+          setErrorMessage("An answer is still being generated in this chat.");
+          return;
+        }
+      }
+
+      setMessages((prev) => {
+        snapshot = customRollbackState || [...prev];
+        return prev;
+      });
+
       let newChatId;
       if (!activeChatId) newChatId = await createChat(prompt);
 
@@ -470,6 +517,12 @@ export default function ChatView({
 
   // The stream ends by itself once the server has saved the stopped answer
   const onStopAnswer = async () => {
+    // Nothing was sent yet, so cancelling the send is enough
+    if (cancelWaitingSendRef.current) {
+      cancelWaitingSendRef.current();
+      return;
+    }
+
     // If the server has not started the answer yet, the stream stops it on "started"
     stopRequestedRef.current = true;
 
@@ -486,7 +539,8 @@ export default function ChatView({
   };
 
   const onEditMessage = async (question: QuestionEntity, newText: string) => {
-    if (isAnswering) return;
+    // During a reload the turns about to be removed may not be the server's
+    if (isAnswering || pendingReloadRef.current) return;
     const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
     if (qaPairId === undefined) return;
 
@@ -508,7 +562,7 @@ export default function ChatView({
   };
 
   const onRetryMessage = async (question: QuestionEntity) => {
-    if (isAnswering) return;
+    if (isAnswering || pendingReloadRef.current) return;
     const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
     if (qaPairId === undefined) return;
 

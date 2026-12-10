@@ -61,7 +61,16 @@ export default function ChatInput({
           title={isAnswering ? "Stop answer" : "Send message"}
           data-cy={isAnswering ? "stop-answer" : "send-message"}
           type={isAnswering ? "button" : "submit"}
-          onClick={isAnswering ? handleStopAnswer : undefined}
+          onClick={
+            isAnswering
+              ? (event) => {
+                  // Stop can turn this back into the Send button before the
+                  // click finishes, and the click must not submit the form
+                  event.preventDefault();
+                  handleStopAnswer();
+                }
+              : undefined
+          }
           disabled={isAnswering && !canStop}
           color="primary"
           sx={{
