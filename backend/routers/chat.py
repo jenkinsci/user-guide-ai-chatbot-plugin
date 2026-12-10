@@ -143,12 +143,13 @@ async def get_chat_history(
 async def stop_answer(
     chat_id: int,
     request: Request,
+    qa_pair_id: int | None = None,
     db_session: AsyncSession = Depends(get_database_session),
     current_user: User = Depends(get_current_user),
 ):
     """
-    Stops the answer being generated for a chat.
-    Returns once the stopped answer and the agent memory are saved.
+    Stops the answer being generated for a chat. With qa_pair_id, only the answer of
+    that turn is stopped. Returns once the stopped answer and the agent memory are saved.
     """
     query = select(models.ChatEntity).where(
         models.ChatEntity.id == chat_id,
@@ -164,7 +165,7 @@ async def stop_answer(
     runs = request.app.state.chat_runs
 
     async with runs.lock(chat_id):
-        stopped = await runs.stop(chat_id)
+        stopped = await runs.stop(chat_id, qa_pair_id)
 
     return {"stopped": stopped}
 

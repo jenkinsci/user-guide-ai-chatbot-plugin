@@ -6,6 +6,7 @@ from agent.history import (
     Rollback,
     apply_history_options,
     find_rollback_point,
+    find_rollback_point_for_turns,
     rewind_memory,
 )
 
@@ -139,3 +140,37 @@ async def test_rewinding_to_before_the_first_turn_empties_the_memory():
     await rewind_memory(checkpointer, CHAT_ID, rollback)
 
     assert await history(app) == []
+
+
+async def test_retrying_a_turn_that_never_reached_memory_also_removes_the_later_turns():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+    # The run of qa 2 failed before it saved anything
+    await run_turn(app, checkpointer, "later", qa_pair_id=3)
+
+    rollback = await find_rollback_point_for_turns(checkpointer, CHAT_ID, [2, 3])
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+    await run_turn(app, checkpointer, "retried", qa_pair_id=4, rollback=rollback)
+
+    assert await history(app) == ["first", "echo: first", "retried", "echo: retried"]
+
+
+async def test_a_first_turn_that_never_reached_memory_rolls_back_to_empty():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "later", qa_pair_id=2)
+
+    rollback = await find_rollback_point_for_turns(checkpointer, CHAT_ID, [1, 2])
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+
+    assert rollback == Rollback(None)
+    assert await history(app) == []
+
+
+async def test_removed_turns_that_never_reached_memory_have_no_rollback_point():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_turn(app, checkpointer, "first", qa_pair_id=1)
+
+    assert await find_rollback_point_for_turns(checkpointer, CHAT_ID, [2, 3]) is None

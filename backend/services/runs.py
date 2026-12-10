@@ -101,13 +101,15 @@ class ChatRuns:
         run.task = asyncio.create_task(self._drive(run, job))
         return run
 
-    async def stop(self, chat_id: int) -> bool:
+    async def stop(self, chat_id: int, qa_pair_id: int | None = None) -> bool:
         """
         Stops the chat's run and waits until its answer and agent memory are saved.
-        The caller must hold the chat's lock. Returns False if nothing was running.
+        With qa_pair_id, only the run of that turn is stopped, so a stop meant for an
+        answer that was already replaced cannot stop the new one.
+        The caller must hold the chat's lock. Returns False if nothing was stopped.
         """
         run = self._runs.get(chat_id)
-        if run is None:
+        if run is None or (qa_pair_id is not None and run.qa_pair_id != qa_pair_id):
             return False
         await run.stop()
         return True

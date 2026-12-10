@@ -61,6 +61,24 @@ async def find_rollback_point(
     return Rollback(parent["configurable"]["checkpoint_id"] if parent else None)
 
 
+async def find_rollback_point_for_turns(
+    checkpointer: BaseCheckpointSaver, chat_id: int, qa_pair_ids: list[int]
+) -> Rollback | None:
+    """
+    Finds the checkpoint the agent was at right before the earliest of the removed turns
+    of qa_pair_ids (oldest first) that has tagged checkpoints. A turn without them is
+    skipped: its run failed before its first checkpoint, so it left nothing in memory,
+    or it was saved before tagging existed, so its place in memory cannot be found.
+
+    Returns None when none of the turns carries the tag.
+    """
+    for qa_pair_id in qa_pair_ids:
+        rollback = await find_rollback_point(checkpointer, chat_id, qa_pair_id)
+        if rollback is not None:
+            return rollback
+    return None
+
+
 async def apply_history_options(
     execution_config: dict,
     checkpointer: BaseCheckpointSaver,

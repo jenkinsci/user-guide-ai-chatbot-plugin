@@ -10,7 +10,7 @@ from sqlalchemy import update
 from agent.execute_agent import execute_agent
 from agent.history import (
     Rollback,
-    find_rollback_point,
+    find_rollback_point_for_turns,
     rewind_memory,
     stopped_answer,
 )
@@ -36,29 +36,34 @@ async def generate_ai_answer_stream(question_text: str):
         yield word + " "
 
 
-async def soft_delete_subsequent_history(
-    db_session: AsyncSession, chat_id: int, target_timestamp: datetime
-):
+async def subsequent_qa_pair_ids(
+    db_session: AsyncSession, chat_id: int, first_qa_pair_id: int
+) -> list[int]:
     """
-    Soft-deletes all QAPairs (and their questions/answers) in a chat
-    that were created at or after the target timestamp.
+    Ids of the QAPairs in a chat from first_qa_pair_id on, oldest first. Ids are used
+    instead of created_at, which is the start of a request's transaction and can be
+    earlier than that of a request that took the chat's lock before it.
     """
-    now_utc = datetime.now(timezone.utc)
-
-    # Query all the QAPair more recent than the target timestamp
-    query = select(models.QAPairEntity).where(
-        models.QAPairEntity.chat_id == chat_id,
-        models.QAPairEntity.created_at >= target_timestamp,
-        models.QAPairEntity.deleted_at.is_(None),
+    query = (
+        select(models.QAPairEntity.id)
+        .where(
+            models.QAPairEntity.chat_id == chat_id,
+            models.QAPairEntity.id >= first_qa_pair_id,
+            models.QAPairEntity.deleted_at.is_(None),
+        )
+        .order_by(models.QAPairEntity.id)
     )
+    return list((await db_session.execute(query)).scalars().all())
 
-    result = await db_session.execute(query)
-    qa_pairs_to_delete = result.scalars().all()
 
-    if not qa_pairs_to_delete:
+async def soft_delete_qa_pairs(db_session: AsyncSession, qa_pair_ids: list[int]):
+    """
+    Soft-deletes the QAPairs of qa_pair_ids and their questions and answers.
+    """
+    if not qa_pair_ids:
         return
 
-    qa_pair_ids = [qa.id for qa in qa_pairs_to_delete]
+    now_utc = datetime.now(timezone.utc)
 
     # Bulk update deleted_at for the QA pairs, questions, and answers
     await db_session.execute(
@@ -269,15 +274,24 @@ async def retry_message(
     runs = request.app.state.chat_runs
 
     async with runs.lock(target_qa.chat_id):
-        # Stop a running answer first, so it is saved before its history is rolled back
-        await runs.stop(target_qa.chat_id)
-
+        # Checked before stopping, so a stale request from another tab cannot stop the
+        # answer that replaced this turn
         await db_session.refresh(target_qa)
         if target_qa.deleted_at is not None:
             raise HTTPException(status_code=404, detail="Message not found.")
 
-        rollback = await find_rollback_point(
-            request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
+        # Stop a running answer first, so it is saved before its history is rolled back
+        await runs.stop(target_qa.chat_id)
+
+        # Every turn from this one on is removed, and the earliest of them that
+        # reached memory is where the agent rolls back to
+        removed_qa_pair_ids = await subsequent_qa_pair_ids(
+            db_session, target_qa.chat_id, target_qa.id
+        )
+        rollback = await find_rollback_point_for_turns(
+            request.app.state.agent_checkpointer,
+            target_qa.chat_id,
+            removed_qa_pair_ids,
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later
@@ -289,11 +303,7 @@ async def retry_message(
             )
 
         # Soft delete this QA Pair and everything that came after it
-        await soft_delete_subsequent_history(
-            db_session=db_session,
-            chat_id=target_qa.chat_id,
-            target_timestamp=target_qa.created_at,
-        )
+        await soft_delete_qa_pairs(db_session, removed_qa_pair_ids)
 
         # Starts the answer under the held lock. The busy check in /send is skipped
         # because the running answer was stopped above
@@ -339,15 +349,24 @@ async def edit_message(
     runs = request.app.state.chat_runs
 
     async with runs.lock(target_qa.chat_id):
-        # Stop a running answer first, so it is saved before its history is rolled back
-        await runs.stop(target_qa.chat_id)
-
+        # Checked before stopping, so a stale request from another tab cannot stop the
+        # answer that replaced this turn
         await db_session.refresh(target_qa)
         if target_qa.deleted_at is not None:
             raise HTTPException(status_code=404, detail="Message not found.")
 
-        rollback = await find_rollback_point(
-            request.app.state.agent_checkpointer, target_qa.chat_id, target_qa.id
+        # Stop a running answer first, so it is saved before its history is rolled back
+        await runs.stop(target_qa.chat_id)
+
+        # Every turn from this one on is removed, and the earliest of them that
+        # reached memory is where the agent rolls back to
+        removed_qa_pair_ids = await subsequent_qa_pair_ids(
+            db_session, target_qa.chat_id, target_qa.id
+        )
+        rollback = await find_rollback_point_for_turns(
+            request.app.state.agent_checkpointer,
+            target_qa.chat_id,
+            removed_qa_pair_ids,
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later
@@ -359,11 +378,7 @@ async def edit_message(
             )
 
         # Soft delete this QA Pair and everything that came after it
-        await soft_delete_subsequent_history(
-            db_session=db_session,
-            chat_id=target_qa.chat_id,
-            target_timestamp=target_qa.created_at,
-        )
+        await soft_delete_qa_pairs(db_session, removed_qa_pair_ids)
 
         # Starts the answer under the held lock. The busy check in /send is skipped
         # because the running answer was stopped above

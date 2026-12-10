@@ -95,3 +95,18 @@ async def test_a_chat_runs_one_answer_at_a_time():
 
 async def test_stop_with_nothing_running():
     assert await ChatRuns().stop(1) is False
+
+
+async def test_a_stop_for_an_answer_that_was_replaced_leaves_the_new_one_running():
+    runs, log, started = ChatRuns(), [], asyncio.Event()
+    async with runs.lock(1):
+        runs.start(1, 11, agent_job(log, started))
+    await started.wait()
+
+    async with runs.lock(1):
+        assert await runs.stop(1, qa_pair_id=10) is False
+    assert runs.is_answering(1) and log == []
+
+    async with runs.lock(1):
+        assert await runs.stop(1, qa_pair_id=11) is True
+    assert log[-1] == "saved, stopped=True"
