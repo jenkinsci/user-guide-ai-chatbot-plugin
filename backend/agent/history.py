@@ -62,29 +62,49 @@ async def find_rollback_point(
 
 
 async def find_rollback_point_for_turns(
-    checkpointer: BaseCheckpointSaver, chat_id: int, qa_pair_ids: list[int]
+    checkpointer: BaseCheckpointSaver,
+    chat_id: int,
+    qa_pair_ids: list[int],
+    first_question: str,
 ) -> Rollback | None:
     """
-    Finds the checkpoint the agent was at right before the earliest of the removed turns
-    of qa_pair_ids (oldest first) that has tagged checkpoints. A turn without them is
-    skipped: its run failed before its first checkpoint, so it left nothing in memory,
-    or it was saved before tagging existed, so its place in memory cannot be found.
+    Find the checkpoint before the earliest removed turn that has a tagged run.
+    Untagged turns failed before saving anything, so they are skipped. The exception
+    is a first removed turn sent before runs were tagged, which is still in memory
+    and can't be located, so the whole memory is dropped.
 
-    Returns None when none of the turns carries the tag.
+    Returns None if nothing has to be rolled back.
     """
     for qa_pair_id in qa_pair_ids:
         rollback = await find_rollback_point(checkpointer, chat_id, qa_pair_id)
         if rollback is not None:
             return rollback
+        if qa_pair_id == qa_pair_ids[0] and await has_untagged_question(
+            checkpointer, chat_id, first_question
+        ):
+            return Rollback(None)
     return None
 
 
-async def apply_history_options(
-    execution_config: dict,
-    checkpointer: BaseCheckpointSaver,
-    chat_id: int,
-    qa_pair_id: int | None,
-    rollback: Rollback | None,
+async def has_untagged_question(
+    checkpointer: BaseCheckpointSaver, chat_id: int, question: str
+) -> bool:
+    """Check if memory holds the question as sent before runs were tagged."""
+    latest = await checkpointer.aget_tuple(
+        {"configurable": {"thread_id": str(chat_id), "checkpoint_ns": ""}}
+    )
+    if latest is None:
+        return False
+    return any(
+        isinstance(message, HumanMessage)
+        and not (message.id or "").startswith("question-")
+        and message.content == question
+        for message in latest.checkpoint["channel_values"].get("messages", [])
+    )
+
+
+def apply_history_options(
+    execution_config: dict, qa_pair_id: int | None, rollback: Rollback | None
 ) -> None:
     """
     Tags the run with its qa_pair_id and, for edit/retry, points it at the rollback checkpoint
@@ -93,12 +113,8 @@ async def apply_history_options(
     if qa_pair_id is not None:
         execution_config["metadata"]["qa_pair_id"] = qa_pair_id
 
-    if rollback is None:
-        return
-
-    if rollback.checkpoint_id is None:
-        await checkpointer.adelete_thread(str(chat_id))
-    else:
+    # rewind_memory already cleared the thread for Rollback(None)
+    if rollback is not None and rollback.checkpoint_id is not None:
         execution_config["configurable"]["checkpoint_id"] = rollback.checkpoint_id
 
 

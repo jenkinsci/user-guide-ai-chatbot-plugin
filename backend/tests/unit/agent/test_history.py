@@ -7,6 +7,7 @@ from agent.history import (
     apply_history_options,
     find_rollback_point,
     find_rollback_point_for_turns,
+    question_message,
     rewind_memory,
 )
 
@@ -26,8 +27,8 @@ def build_app(checkpointer: MemorySaver):
 
 async def run_turn(app, checkpointer, text, qa_pair_id, rollback=None):
     config = {"configurable": {"thread_id": str(CHAT_ID)}, "metadata": {}}
-    await apply_history_options(config, checkpointer, CHAT_ID, qa_pair_id, rollback)
-    await app.ainvoke({"messages": [HumanMessage(text)]}, config)
+    apply_history_options(config, qa_pair_id, rollback)
+    await app.ainvoke({"messages": [question_message(text, qa_pair_id)]}, config)
 
 
 async def history(app) -> list[str]:
@@ -92,6 +93,7 @@ async def test_retrying_the_first_turn_starts_from_an_empty_history():
     rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=1)
     assert rollback == Rollback(checkpoint_id=None)
 
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
     await run_turn(app, checkpointer, "first again", qa_pair_id=3, rollback=rollback)
 
     assert await history(app) == ["first again", "echo: first again"]
@@ -111,7 +113,7 @@ async def test_untagged_turn_has_no_rollback_point():
 async def test_send_only_tags_the_run():
     config = {"configurable": {"thread_id": str(CHAT_ID)}, "metadata": {}}
 
-    await apply_history_options(config, MemorySaver(), CHAT_ID, 9, None)
+    apply_history_options(config, 9, None)
 
     assert config["metadata"]["qa_pair_id"] == 9
     assert "checkpoint_id" not in config["configurable"]
@@ -149,7 +151,9 @@ async def test_retrying_a_turn_that_never_reached_memory_also_removes_the_later_
     # The run of qa 2 failed before it saved anything
     await run_turn(app, checkpointer, "later", qa_pair_id=3)
 
-    rollback = await find_rollback_point_for_turns(checkpointer, CHAT_ID, [2, 3])
+    rollback = await find_rollback_point_for_turns(
+        checkpointer, CHAT_ID, [2, 3], "failed"
+    )
     await rewind_memory(checkpointer, CHAT_ID, rollback)
     await run_turn(app, checkpointer, "retried", qa_pair_id=4, rollback=rollback)
 
@@ -161,7 +165,9 @@ async def test_a_first_turn_that_never_reached_memory_rolls_back_to_empty():
     app = build_app(checkpointer)
     await run_turn(app, checkpointer, "later", qa_pair_id=2)
 
-    rollback = await find_rollback_point_for_turns(checkpointer, CHAT_ID, [1, 2])
+    rollback = await find_rollback_point_for_turns(
+        checkpointer, CHAT_ID, [1, 2], "failed"
+    )
     await rewind_memory(checkpointer, CHAT_ID, rollback)
 
     assert rollback == Rollback(None)
@@ -173,4 +179,83 @@ async def test_removed_turns_that_never_reached_memory_have_no_rollback_point():
     app = build_app(checkpointer)
     await run_turn(app, checkpointer, "first", qa_pair_id=1)
 
-    assert await find_rollback_point_for_turns(checkpointer, CHAT_ID, [2, 3]) is None
+    rollback = await find_rollback_point_for_turns(
+        checkpointer, CHAT_ID, [2, 3], "failed"
+    )
+
+    assert rollback is None
+
+
+async def run_untagged_turn(app, text):
+    await app.ainvoke(
+        {"messages": [HumanMessage(text)]},
+        {"configurable": {"thread_id": str(CHAT_ID)}},
+    )
+
+
+async def test_remove_legacy_turn_clears_memory():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_untagged_turn(app, "old secret")
+    await run_turn(app, checkpointer, "new", qa_pair_id=2)
+
+    rollback = await find_rollback_point_for_turns(
+        checkpointer, CHAT_ID, [1, 2], "old secret"
+    )
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+
+    assert rollback == Rollback(None)
+    assert await history(app) == []
+
+
+async def test_remove_turn_from_legacy_chat_clears_memory():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_untagged_turn(app, "old")
+    await run_untagged_turn(app, "old secret")
+
+    rollback = await find_rollback_point_for_turns(
+        checkpointer, CHAT_ID, [2], "old secret"
+    )
+
+    assert rollback == Rollback(None)
+
+
+async def test_remove_tagged_turn_keeps_legacy_turns():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_untagged_turn(app, "old")
+    await run_turn(app, checkpointer, "secret", qa_pair_id=2)
+
+    rollback = await find_rollback_point_for_turns(checkpointer, CHAT_ID, [2], "secret")
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+
+    assert await history(app) == ["old", "echo: old"]
+
+
+async def test_retry_failed_turn_in_legacy_chat_keeps_earlier_turns():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_untagged_turn(app, "old")
+    await run_turn(app, checkpointer, "two", qa_pair_id=2)
+    # Turn 3 failed before its first checkpoint
+    await run_turn(app, checkpointer, "four", qa_pair_id=4)
+
+    rollback = await find_rollback_point_for_turns(
+        checkpointer, CHAT_ID, [3, 4], "failed"
+    )
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+
+    assert await history(app) == ["old", "echo: old", "two", "echo: two"]
+
+
+async def test_retry_first_failed_turn_after_upgrade_keeps_legacy_turns():
+    checkpointer = MemorySaver()
+    app = build_app(checkpointer)
+    await run_untagged_turn(app, "old")
+    # Turn 2 failed before its first checkpoint
+
+    rollback = await find_rollback_point_for_turns(checkpointer, CHAT_ID, [2], "failed")
+
+    assert rollback is None
+    assert await history(app) == ["old", "echo: old"]

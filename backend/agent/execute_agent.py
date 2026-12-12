@@ -49,6 +49,8 @@ async def execute_agent_prod(
     from .tools.tools import fetch_context_from_db
 
     context = await fetch_context_from_db(chat_id, db_session)
+    # Release the connection before streaming
+    await db_session.commit()
     app = Agent(chat_id, prompt, context, checkpointer).create_state_graph()
     if turn is not None:
         turn.app = app
@@ -80,9 +82,7 @@ async def execute_agent_prod(
     }
     if turn is not None:
         turn.config = execution_config
-    await apply_history_options(
-        execution_config, checkpointer, chat_id, qa_pair_id, rollback
-    )
+    apply_history_options(execution_config, qa_pair_id, rollback)
     if turn is not None:
         turn.history_applied = True
 
@@ -127,6 +127,8 @@ async def execute_agent_debug(
     from .tools.tools import fetch_context_from_db
 
     context = await fetch_context_from_db(chat_id, db_session)
+    # Release the connection before streaming
+    await db_session.commit()
     app = Agent(chat_id, prompt, context, checkpointer).create_state_graph()
     if turn is not None:
         turn.app = app
@@ -158,9 +160,7 @@ async def execute_agent_debug(
     }
     if turn is not None:
         turn.config = execution_config
-    await apply_history_options(
-        execution_config, checkpointer, chat_id, qa_pair_id, rollback
-    )
+    apply_history_options(execution_config, qa_pair_id, rollback)
     if turn is not None:
         turn.history_applied = True
 
@@ -328,9 +328,7 @@ async def record_stopped_agent_turn(
             "metadata": {},
         }
         if not turn.history_applied:
-            await apply_history_options(
-                config, checkpointer, chat_id, qa_pair_id, rollback  # type: ignore[arg-type]
-            )
+            apply_history_options(config, qa_pair_id, rollback)  # type: ignore[arg-type]
 
         await record_stopped_turn(app, config, qa_pair_id, prompt, partial_answer)  # type: ignore[arg-type]
     except Exception as e:

@@ -52,3 +52,26 @@ async def test_a_failure_before_any_text_still_saves_an_answer(monkeypatch):
     await message.answer_question(run, "q", 1, None, None)
 
     assert saved == ["[System: Generation interrupted]"]
+
+
+async def test_failed_answer_closes_agent_session_before_saving(monkeypatch):
+    order = []
+
+    class Session:
+        async def close(self):
+            order.append("close")
+
+    async def failing_agent(*args):
+        raise ConnectionError("llm down")
+        yield
+
+    async def save_answer(qa_pair_id, content):
+        order.append("save")
+
+    monkeypatch.setattr(message, "AsyncSessionLocal", Session)
+    monkeypatch.setattr(message, "execute_agent", failing_agent)
+    monkeypatch.setattr(message, "save_answer", save_answer)
+
+    await message.answer_question(ChatRun(1, 10), "q", 1, None, None)
+
+    assert order == ["close", "save"]

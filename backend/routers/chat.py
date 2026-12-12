@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Request
 from routers.auth import get_current_user, User
 from sqlalchemy.ext.asyncio import AsyncSession
-from database import get_database_session
+from database import get_database_session, release_connection
 from sqlalchemy.orm import selectinload
 from sqlalchemy.future import select
 from sqlalchemy import func
@@ -123,7 +123,8 @@ async def get_chat_history(
             models.QAPairEntity.chat_id == chat_id,
             models.QAPairEntity.deleted_at.is_(None),
         )
-        .order_by(models.QAPairEntity.created_at.desc())
+        # Order by id like edit and retry, created_at can be out of order
+        .order_by(models.QAPairEntity.id.desc())
         .limit(limit)
         .offset(offset)
     )
@@ -164,6 +165,7 @@ async def stop_answer(
 
     runs = request.app.state.chat_runs
 
+    await release_connection(db_session)
     async with runs.lock(chat_id):
         stopped = await runs.stop(chat_id, qa_pair_id)
 
@@ -230,6 +232,7 @@ async def soft_delete_chat(
 
     runs = request.app.state.chat_runs
 
+    await release_connection(db_session)
     async with runs.lock(chat_id):
         # Another delete may have finished while this one waited for the lock
         await db_session.refresh(target_chat)
@@ -238,6 +241,7 @@ async def soft_delete_chat(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Chat not found or already deleted.",
             )
+        await release_connection(db_session)
 
         # A running answer would write the chat's agent history back after it is removed
         await runs.stop(chat_id)

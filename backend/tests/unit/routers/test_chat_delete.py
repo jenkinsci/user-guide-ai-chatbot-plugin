@@ -1,4 +1,3 @@
-import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -9,10 +8,8 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 
-os.environ.setdefault("POSTGRES_URL", "postgresql+asyncpg://user:pass@localhost/test")
-
-from routers.chat import soft_delete_chat  # noqa: E402
-from services.runs import ChatRuns  # noqa: E402
+from routers.chat import soft_delete_chat
+from services.runs import ChatRuns
 
 
 async def test_deleting_a_chat_removes_its_agent_history():
@@ -64,12 +61,20 @@ async def test_a_failed_cleanup_leaves_the_chat_so_delete_can_be_retried():
     )
     user = SimpleNamespace(id="user")
 
+    committed_deleted_at = []
+
+    async def commit():
+        committed_deleted_at.append(chat.deleted_at)
+
+    db_session.commit.side_effect = commit
+
     try:
         await soft_delete_chat(5, request, db_session, user)
     except ConnectionError:
         pass
     assert chat.deleted_at is None
-    db_session.commit.assert_not_called()
+    # No commit saved the delete
+    assert committed_deleted_at == [None] * len(committed_deleted_at)
 
     await soft_delete_chat(5, request, db_session, user)
     assert chat.deleted_at is not None

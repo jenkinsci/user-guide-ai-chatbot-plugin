@@ -22,3 +22,11 @@ async def get_database_session():
     """
     async with AsyncSessionLocal() as session:
         yield session
+
+
+async def release_connection(db_session: AsyncSession) -> None:
+    """
+    Release the connection before waiting for a chat lock or answer.
+    Commits, so call it only when there are no pending writes.
+    """
+    await db_session.commit()

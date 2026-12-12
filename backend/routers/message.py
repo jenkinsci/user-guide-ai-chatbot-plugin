@@ -1,4 +1,4 @@
-from database import AsyncSessionLocal, get_database_session
+from database import AsyncSessionLocal, get_database_session, release_connection
 from routers.auth import get_current_user, User
 from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -107,6 +107,7 @@ async def send_message_stream(
 
     runs = request.app.state.chat_runs
 
+    await release_connection(db_session)
     async with runs.lock(payload.chat_id):
         if runs.is_answering(payload.chat_id):
             raise HTTPException(
@@ -202,11 +203,17 @@ async def answer_question(
             accumulated_answer += chunk
             run.emit({"event": "chunk", "content": chunk})
 
+    failed = False
     try:
         stopped = await run.run_agent(stream_from_agent)
     except Exception as streaming_error:
         print(f"[-] Streaming interrupted: {streaming_error}")
+        failed = True
+    finally:
+        # Release the agent connection before saving the answer
+        await agent_session.close()
 
+    if failed:
         # Save whatever partial answer was generated before the crash, so the
         # question is never left without an answer
         await save_answer(
@@ -217,9 +224,6 @@ async def answer_question(
 
         run.emit({"event": "error", "detail": "Generation failed"})
         return
-    finally:
-        # Closed here, where a stop does not reach
-        await agent_session.close()
 
     if stopped:
         final_answer = stopped_answer(accumulated_answer)
@@ -273,12 +277,14 @@ async def retry_message(
 
     runs = request.app.state.chat_runs
 
+    await release_connection(db_session)
     async with runs.lock(target_qa.chat_id):
         # Checked before stopping, so a stale request from another tab cannot stop the
         # answer that replaced this turn
         await db_session.refresh(target_qa)
         if target_qa.deleted_at is not None:
             raise HTTPException(status_code=404, detail="Message not found.")
+        await release_connection(db_session)
 
         # Stop a running answer first, so it is saved before its history is rolled back
         await runs.stop(target_qa.chat_id)
@@ -292,6 +298,7 @@ async def retry_message(
             request.app.state.agent_checkpointer,
             target_qa.chat_id,
             removed_qa_pair_ids,
+            original_question_text,
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later
@@ -335,7 +342,10 @@ async def edit_message(
     # Fetch the target QA Pair
     query = (
         select(models.QAPairEntity)
-        .options(selectinload(models.QAPairEntity.chat))
+        .options(
+            selectinload(models.QAPairEntity.chat),
+            selectinload(models.QAPairEntity.question),
+        )
         .where(
             models.QAPairEntity.id == qa_pair_id,
             models.QAPairEntity.deleted_at.is_(None),
@@ -346,14 +356,17 @@ async def edit_message(
     if not target_qa or target_qa.chat.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Message not found.")
 
+    original_question_text = target_qa.question.content
     runs = request.app.state.chat_runs
 
+    await release_connection(db_session)
     async with runs.lock(target_qa.chat_id):
         # Checked before stopping, so a stale request from another tab cannot stop the
         # answer that replaced this turn
         await db_session.refresh(target_qa)
         if target_qa.deleted_at is not None:
             raise HTTPException(status_code=404, detail="Message not found.")
+        await release_connection(db_session)
 
         # Stop a running answer first, so it is saved before its history is rolled back
         await runs.stop(target_qa.chat_id)
@@ -367,6 +380,7 @@ async def edit_message(
             request.app.state.agent_checkpointer,
             target_qa.chat_id,
             removed_qa_pair_ids,
+            original_question_text,
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later

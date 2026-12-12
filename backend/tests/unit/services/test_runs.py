@@ -1,4 +1,5 @@
 import asyncio
+import gc
 
 import pytest
 
@@ -110,3 +111,29 @@ async def test_a_stop_for_an_answer_that_was_replaced_leaves_the_new_one_running
     async with runs.lock(1):
         assert await runs.stop(1, qa_pair_id=11) is True
     assert log[-1] == "saved, stopped=True"
+
+
+async def test_waiting_request_shares_chat_lock():
+    runs = ChatRuns()
+    order = []
+
+    async def waiter():
+        async with runs.lock(1):
+            order.append("waiter")
+
+    async with runs.lock(1):
+        waiting = asyncio.create_task(waiter())
+        await asyncio.sleep(0)
+        order.append("holder")
+    await waiting
+
+    assert order == ["holder", "waiter"]
+
+
+async def test_unused_chat_lock_is_dropped():
+    runs = ChatRuns()
+    async with runs.lock(1):
+        pass
+    gc.collect()
+
+    assert 1 not in runs._locks

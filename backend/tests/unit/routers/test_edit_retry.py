@@ -1,16 +1,13 @@
 import asyncio
-import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
 
-os.environ.setdefault("POSTGRES_URL", "postgresql+asyncpg://user:pass@localhost/test")
-
-import schemas  # noqa: E402
-from routers.message import edit_message, retry_message  # noqa: E402
-from services.runs import ChatRuns  # noqa: E402
+import schemas
+from routers.message import edit_message, retry_message
+from services.runs import ChatRuns
 
 CHAT_ID = 5
 

@@ -10,6 +10,7 @@ from agent.history import (
     find_rollback_point,
     question_message,
     record_stopped_turn,
+    rewind_memory,
 )
 
 CHAT_ID = 7
@@ -50,7 +51,7 @@ def build_app(checkpointer: MemorySaver, tool_started: asyncio.Event):
 
 async def turn_config(checkpointer, qa_pair_id, rollback=None) -> dict:
     config = {"configurable": {"thread_id": str(CHAT_ID)}, "metadata": {}}
-    await apply_history_options(config, checkpointer, CHAT_ID, qa_pair_id, rollback)
+    apply_history_options(config, qa_pair_id, rollback)
     return config
 
 
@@ -144,6 +145,7 @@ async def test_stopping_an_edit_of_the_first_turn_records_it_on_an_empty_history
     app = build_app(checkpointer, asyncio.Event())
     await run_turn(app, checkpointer, "first", qa_pair_id=1)
     rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=1)
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
 
     config = await turn_config(checkpointer, qa_pair_id=2, rollback=rollback)
     await record_stopped_turn(app, config, 2, "first edited", "partial")

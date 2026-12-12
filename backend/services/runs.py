@@ -1,5 +1,5 @@
 import asyncio
-from collections import defaultdict
+import weakref
 from typing import AsyncIterator, Awaitable, Callable
 
 
@@ -78,10 +78,17 @@ class ChatRuns:
 
     def __init__(self) -> None:
         self._runs: dict[int, ChatRun] = {}
-        self._locks: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        # Unused chat locks get garbage collected
+        self._locks: weakref.WeakValueDictionary[int, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
 
     def lock(self, chat_id: int) -> asyncio.Lock:
-        return self._locks[chat_id]
+        lock = self._locks.get(chat_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[chat_id] = lock
+        return lock
 
     def is_answering(self, chat_id: int) -> bool:
         return chat_id in self._runs
