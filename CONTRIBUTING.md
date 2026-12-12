@@ -160,7 +160,7 @@ python run.py test
 
 - Try the plugin as a user first. Anything that confuses you or breaks along the way is a good first issue: a bug, a missing feature or an outdated doc.
 - Open an issue before the PR and wait until a maintainer agrees with the enhancement or the bug and your approach. Agreeing on the approach first saves a round of rework later.
-- One issue = one PR.
+- An issue can need more than one PR: for a big chnage, split it into [stacked pull requests](https://docs.github.com/en/pull-requests/how-tos/stacked-pull-requests), a chain of smaller PRs that build on each other and are reviewed and merged in order.
 - If a library does what you need, use it instead of writing your own parser.
 - Add tests in the same PR as the changes:
   - frontend: Vitest, in `frontend/src/tests/`
