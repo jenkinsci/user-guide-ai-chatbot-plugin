@@ -69,7 +69,7 @@ To work you need JDK 21 or newer, Maven, Python 3.12 or newer and Docker. Node.j
 
 ## Contributing
 
-Refer to our [contribution guidelines](https://github.com/jenkinsci/.github/blob/master/CONTRIBUTING.md)
+Refer to our [contribution guidelines](CONTRIBUTING.md)
 
 ## LICENSE
 

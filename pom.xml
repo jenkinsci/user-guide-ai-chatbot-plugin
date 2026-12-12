@@ -11,7 +11,7 @@
 
   <groupId>io.jenkins.plugins</groupId>
   <artifactId>user-guide-ai-chatbot</artifactId>
-  <version>${revision}.${changelist}</version>
+  <version>${changelist}</version>
   <packaging>hpi</packaging>
   <name>User Guide AI Chatbot Plugin</name>
   <url>https://github.com/jenkinsci/${project.artifactId}-plugin</url>
@@ -29,7 +29,6 @@
   </scm>
 
   <properties>
-    <revision>1</revision>
     <changelist>999999-SNAPSHOT</changelist>
     <!-- https://www.jenkins.io/doc/developer/plugin-development/choosing-jenkins-baseline/ -->
     <jenkins.baseline>2.568</jenkins.baseline>
