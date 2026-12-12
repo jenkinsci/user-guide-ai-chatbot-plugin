@@ -6,6 +6,7 @@ interface EditInputProps {
   setEditValue: (v: string) => void;
   handleConfirmEdit: () => void;
   handleCancelEdit: () => void;
+  confirmDisabled?: boolean;
 }
 
 export default function EditInput({
@@ -13,6 +14,7 @@ export default function EditInput({
   handleCancelEdit,
   handleConfirmEdit,
   setEditValue,
+  confirmDisabled = false,
 }: EditInputProps) {
   return (
     <Box data-cy="edit-input" sx={{ width: "100%", maxWidth: "80%" }}>
@@ -64,7 +66,7 @@ export default function EditInput({
           size="small"
           variant="contained"
           onClick={handleConfirmEdit}
-          disabled={!editValue.trim()}
+          disabled={!editValue.trim() || confirmDisabled}
           sx={{ textTransform: "none", borderRadius: 2 }}
         >
           Confirm

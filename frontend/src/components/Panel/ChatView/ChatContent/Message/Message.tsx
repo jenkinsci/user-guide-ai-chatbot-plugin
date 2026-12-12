@@ -11,6 +11,8 @@ import { copyText } from "./copyText";
 interface QuestionMessageProps {
   message: QuestionEntity;
   onEditConfirm: (message: QuestionEntity, newText: string) => void;
+  // Opens the edit box with this text, from an edit of this question that failed
+  failedEditText?: string;
   onRetry?: never;
 }
 
@@ -18,9 +20,13 @@ interface AnswerMessageProps {
   message: AnswerEntity;
   onRetry: () => void;
   onEditConfirm?: never;
+  failedEditText?: never;
 }
 
-export type MessageProps = QuestionMessageProps | AnswerMessageProps;
+export type MessageProps = (QuestionMessageProps | AnswerMessageProps) & {
+  // Edit and retry wait until the current answer is finished or stopped
+  actionsDisabled?: boolean;
+};
 
 function formatTime(date: Date) {
   return date.toLocaleTimeString([], {
@@ -33,11 +39,13 @@ export default function Message({
   message,
   onRetry,
   onEditConfirm,
+  failedEditText,
+  actionsDisabled = false,
 }: MessageProps) {
   const isUser = message instanceof QuestionEntity;
   const [copied, setCopied] = useState(false);
-  const [isEditing, setIsEditing] = useState(false);
-  const [editValue, setEditValue] = useState(message.content);
+  const [isEditing, setIsEditing] = useState(failedEditText !== undefined);
+  const [editValue, setEditValue] = useState(failedEditText ?? message.content);
 
   const handleCopy = async () => {
     if (await copyText(message.content)) {
@@ -58,7 +66,8 @@ export default function Message({
 
   const handleConfirmEdit = () => {
     const trimmed = editValue.trim();
-    if (!trimmed || !onEditConfirm) return;
+    // Keep the box open while an answer runs, so the edited text is not lost
+    if (!trimmed || !onEditConfirm || actionsDisabled) return;
     onEditConfirm(message, trimmed);
     setIsEditing(false);
   };
@@ -79,6 +88,7 @@ export default function Message({
           editValue={editValue}
           handleCancelEdit={handleCancelEdit}
           handleConfirmEdit={handleConfirmEdit}
+          confirmDisabled={actionsDisabled}
           setEditValue={setEditValue}
         />
       ) : (
@@ -148,6 +158,7 @@ export default function Message({
             handleCopy={handleCopy}
             handleStartEdit={handleStartEdit}
             isUser={isUser}
+            actionsDisabled={actionsDisabled}
             onRetry={() => onRetry!()}
           />
         </Box>

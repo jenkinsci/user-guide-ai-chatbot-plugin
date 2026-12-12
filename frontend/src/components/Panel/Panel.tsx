@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Box, Drawer } from "@mui/material";
 import Header from "./Header/Header";
 import type { ChatEntity } from "../../models/models";
@@ -21,21 +21,32 @@ export default function Panel({
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [chats, setChats] = useState<ChatEntity[]>([]);
   const [isListOpen, setIsListOpen] = useState(false);
+  // Changes only when the user opens another chat, so the chat view starts fresh
+  // for it. A chat created by sending the first message keeps the same view.
+  const [chatViewKey, setChatViewKey] = useState(0);
+  const chatViewKeyRef = useRef(0);
 
-  const onCreateChat = (chat: ChatEntity) => {
+  const openChat = (chatId: number | null) => {
+    if (chatId !== activeChatId) {
+      setActiveChatId(chatId);
+      chatViewKeyRef.current += 1;
+      setChatViewKey(chatViewKeyRef.current);
+    }
+    setIsListOpen(false);
+  };
+
+  const onCreateChat = (chat: ChatEntity, viewKey: number) => {
     setChats((prev) => [chat, ...prev]);
-    setActiveChatId(chat.id);
+    // The user may have opened another chat, or a new one, while this one was
+    // being created, so only the view that created it opens it
+    if (viewKey === chatViewKeyRef.current) {
+      setActiveChatId((active) => (active === null ? chat.id : active));
+    }
   };
 
-  const handleNewChat = () => {
-    setActiveChatId(null);
-    setIsListOpen(false);
-  };
+  const handleNewChat = () => openChat(null);
 
-  const handleSelectChat = (chat: ChatEntity) => {
-    setActiveChatId(chat.id);
-    setIsListOpen(false);
-  };
+  const handleSelectChat = (chat: ChatEntity) => openChat(chat.id);
 
   return (
     <Drawer
@@ -71,7 +82,11 @@ export default function Panel({
           minHeight: 0,
         }}
       >
-        <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
+        <ChatView
+          key={chatViewKey}
+          activeChatId={activeChatId}
+          onCreateChat={(chat) => onCreateChat(chat, chatViewKey)}
+        />
         <ChatList
           chats={chats}
           setChats={setChats}
