@@ -31,7 +31,7 @@ export default function ChatContent({
   isAnswering: boolean;
   onEditMessage: (m: QuestionEntity, newText: string) => void;
   onRetryMessage: (m: QuestionEntity) => void;
-  failedEdit?: { questionId: number; text: string } | null;
+  failedEdit?: { qaPairId: number; text: string } | null;
   onLoadOlder: () => void;
   isLoadingOlder?: boolean;
   hasMoreOlder?: boolean;
@@ -193,16 +193,14 @@ export default function ChatContent({
                 <Message
                   // A failed edit opens a new box, so its text is not lost to old state
                   key={
-                    failedEdit?.questionId === m.question.id
-                      ? `question-${m.question.id}-failed-edit`
-                      : `question-${m.question.id}`
+                    failedEdit?.qaPairId === m.id
+                      ? `question-${m.id}-failed-edit`
+                      : `question-${m.id}`
                   }
                   message={m.question}
                   onEditConfirm={onEditConfirm}
                   failedEditText={
-                    failedEdit?.questionId === m.question.id
-                      ? failedEdit.text
-                      : undefined
+                    failedEdit?.qaPairId === m.id ? failedEdit.text : undefined
                   }
                   actionsDisabled={isAnswering}
                 />
