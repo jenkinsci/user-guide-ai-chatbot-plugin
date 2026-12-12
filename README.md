@@ -27,7 +27,7 @@ If you would like to contribute to the plugin, you can find the documentation he
 
 ## Contributing
 
-Refer to our [contribution guidelines](https://github.com/jenkinsci/.github/blob/master/CONTRIBUTING.md)
+Refer to our [contribution guidelines](CONTRIBUTING.md)
 
 ## LICENSE
 
