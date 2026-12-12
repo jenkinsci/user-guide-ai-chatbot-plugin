@@ -1,23 +1,23 @@
 # Contributing
 
-**Never report security issues on GitHub, public Jira issues or other public channels (Gitter/Twitter/etc.),
-follow the instruction from [Jenkins Security](https://www.jenkins.io/security/#reporting-vulnerabilities) to
-report it on [Jenkins Jira](https://issues.jenkins.io/).**
+The guide covers how to setup and contribute to the AI Chatbot plugin, run it's tests. The plugin has three parts that you can work on separately: the Jenkins plugin in Java (`src/`), the chat panel in React (`frontend/`), and the agent backend in Python (`backend/`).
 
-In the Jenkins project we appreciate any kind of contributions: code, documentation, design, etc.
-Any contribution counts, and the size does not matter!
-Check out [this page](https://jenkins.io/participate/) for more information and links!
+## Where to start
 
-There is also a big number of [mailing lists](https://jenkins.io/mailing-lists/) and [chats](https://jenkins.io/chat/).
+| If you want to work on | It is in |
+|---|---|
+| The chat UI | `frontend/src/components/` |
+| The agent, its prompts and tools | `backend/agent/` |
+| A data source (collecting, cleaning, chunking) | `backend/data/` |
+| How the plugin talks to Jenkins | `src/main/java/io/jenkins/plugins/chatbot/` |
+| The documentation site | `docs/` (Sphinx) |
 
-## Newcomers
-
-If you are a newcomer contributor and have any questions, please do not hesitate to ask in the [Newcomers Gitter channel](https://gitter.im/jenkinsci/newcomer-contributors).
+The [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/index.html) explain each of these in more detail.
 
 ## Useful links
 
-- [Jenkins: Participate and Contribute](https://jenkins.io/participate/)
-- [Slides: Contributing to Jenkins - it is all about you](https://docs.google.com/presentation/d/1JHgVzWZAx95IsUAZp8OoyCQGGkrCjzUd7eblwd1Y-hA/edit?usp=sharing)
+- [User Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/user-guide/index.html): install and configure the plugin
+- [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/index.html): how the agent, retriever and data pipeline work
 - [AI Usage Policy for Jenkins Contributions](https://www.jenkins.io/projects/gsoc/ai-usage-policy/)
 
 ## Prerequisites
@@ -156,10 +156,17 @@ cd backend
 python run.py test
 ```
 
-## How to contribute effectively
-- Try this plugin as a user and then contribute by solving a bug, proposing an enhancement or changing any outdated docs.
-- Open an issue first for anything that isn't trivial, discuss with the maintainers and then work accordingly. One issue = One PR
-- Ensure you add tests wherever necessary.
+## Tips for contributing in this repo
+
+- Try the plugin as a user first. Anything that confuses you or breaks along the way is a good first issue: a bug, a missing feature or an outdated doc.
+- Open an issue before the PR and wait until a maintainer agrees with the enhancement or the bug and your approach. Agreeing on the approach first saves a round of rework later.
+- One issue = one PR.
+- If a library does what you need, use it instead of writing your own parser.
+- Add tests in the same PR as the changes:
+  - frontend: Vitest, in `frontend/src/tests/`
+  - Java: JUnit with `@WithJenkins`, in `src/test/java/`
+  - backend: pytest, in `backend/tests/`
+- Reviews can take time so be patient. If you have heard nothing after a week, a short, polite ping on the PR is fine. Usually you'll get a review sooner.
 
 ## License
 
