@@ -26,7 +26,7 @@ If you are a newcomer contributor and have any questions, please do not hesitate
 | Java | 21 or 25 | `java -version` |
 | Maven | 3.9+ | `mvn -v` |
 | Python | 3.12+ (CI uses 3.13) | `python --version` |
-| Node.js | 22+(only for UI work) | `node -v` |
+| Node.js | 22.x (22.13.0+) or 24.x (only for UI work) | `node -v` |
 | Docker | any recent, with Compose | `docker compose version` |
 
 ## Notes by Operating System
@@ -37,7 +37,7 @@ If you are a newcomer contributor and have any questions, please do not hesitate
 ## Which LLM should I use?
 The backend needs a large language model. Pick whatever best fits your machine:
 - **No GPU support:** use a hosted provider. `backend/.env.example` is already set up for [Groq](https://console.groq.com/), so obtain an API key and configure it as described below. Also set `ENABLE_RERANKING="False"` in `backend/.env` unless you configure your own reranker; the example points to a private service that the local Docker setup does not start.
-- **If I want everything local:** use [Ollama](https://ollama.com/). It's slower on CPU, and the bigger models need a lot of RAM.
+ - **If I want everything local:** install and start [Ollama](https://ollama.com/), then run `ollama pull <model>` for a model that supports tool calling. In `backend/.env`, set both `ROUTER_LLM_PROVIDER` and `FINAL_LLM_PROVIDER` to `"ollama"`, both corresponding `*_LLM_MODEL_NAME` values to the pulled model's name, and both `*_LLM_BASE_URL` values to `"http://localhost:11434/"`. Set `ENABLE_RERANKING="False"` unless you configure your own reranker. Ollama is slower on CPU, and bigger models need a lot of RAM.
 
 ## Run Locally
 
