@@ -61,7 +61,7 @@ The setup in short:
 The [Quick Installation](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/user-guide/quick-installation.html) guide goes through each step in detail, and [Configuration](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/user-guide/configuration.html) explains the other data sources, the reranker, contextual retrieval and tracing with Langfuse or LangSmith.
 
 ### Contributor Docs
-If you would like to contribute to the plugin, you can find the documentation here.: [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/index.html)
+If you would like to contribute to the plugin, you can find the documentation here: [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/index.html)
 
 The Java plugin is in `src/`, the React UI in `frontend/` and the FastAPI backend, agent and data pipeline in `backend/`. End-to-end tests live in `e2e/`, and `docs/` is the source of the documentation site.
 
