@@ -15,7 +15,7 @@ This plugin is an AI-powered chatbot powered by an agent that aims to help both 
 
 ![Installing new plugins](docs/_static/gif/NEW_PLUGIN.gif)
 
-The chatbot button sits in the bottom right corner of every Jenkins page. If you open it from a job or a build and click **Upload Context**, the chatbot will know which one you are looking at, so you can ask "Why did this build fail?" without pasting the log. To answer the query the agent can:
+The chatbot button sits in the bottom right corner of every Jenkins page. If you open it from a job and click **Upload Context**, the chatbot will know which job you are looking at. To ask "Why did this build fail?" without pasting the log, open the specific build page and click **Upload Context** there. To answer the query the agent can:
 
 - Read the build log and job configuration
 - Check the details of the Jenkins instance and the list of installed plugins
@@ -51,7 +51,8 @@ Here you can find a tutorial on how to quickly install and configure the plugin:
 The setup in short:
 
 - Install the plugin from Manage Jenkins > Plugins > Available plugins (search for "AI Chatbot to Guide User Workflow").
-- Fork and clone the repository and copy the `/backend/.env.prod.example` to the `/backend/.env.prod`. Set `JENKINS_URL`, `JWT_SECRET_KEY` and the LLM settings.
+- Fork and clone the repository and copy `backend/.env.prod.example` to `backend/.env.prod`. Set `JENKINS_URL`, `JWT_SECRET_KEY` and the LLM settings. Replace the placeholder PostgreSQL and Qdrant secrets: keep the password in `POSTGRES_URL` consistent with `POSTGRES_PASSWORD`, and set `QDRANT_SECRET_KEY` and `QDRANT__SERVICE__API_KEY` to the same new secret.
+- For a minimal setup, set `ENABLE_RERANKING="False"` in `backend/.env.prod` unless you have configured a reachable reranker service.
 - Run `python run.py prod` from the `backend` folder. This starts the backend, PostgreSQL and Qdrant in Docker.
 - In **Manage Jenkins > System > AI Chatbot Settings**, set the backend URL and choose a credential with the same value as `JWT_SECRET_KEY`.
 - Load the Jenkins docs with `docker exec fastapi_backend python -m data.manager --sources jenkins_docs`.
