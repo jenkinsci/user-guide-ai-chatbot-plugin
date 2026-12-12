@@ -142,7 +142,7 @@ async def stream_answer(
         raise HTTPException(status_code=404, detail="Chat not found or access denied.")
 
     # Create the QA Pair and Question
-    new_qa_pair = models.QAPairEntity(chat_id=chat.id)
+    new_qa_pair = models.QAPairEntity(chat_id=chat.id, runs_tagged=True)
     db_session.add(new_qa_pair)
     await db_session.flush()
 
@@ -298,7 +298,7 @@ async def retry_message(
             request.app.state.agent_checkpointer,
             target_qa.chat_id,
             removed_qa_pair_ids,
-            original_question_text,
+            None if target_qa.runs_tagged else original_question_text,
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later
@@ -380,7 +380,7 @@ async def edit_message(
             request.app.state.agent_checkpointer,
             target_qa.chat_id,
             removed_qa_pair_ids,
-            original_question_text,
+            None if target_qa.runs_tagged else original_question_text,
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later

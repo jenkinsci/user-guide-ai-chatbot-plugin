@@ -30,6 +30,7 @@ async def test_a_stale_request_does_not_stop_the_answer_that_replaced_the_turn(a
         deleted_at=None,
         created_at=None,
         question=SimpleNamespace(content="question"),
+        runs_tagged=True,
     )
     result = MagicMock()
     result.scalars.return_value.first.return_value = target

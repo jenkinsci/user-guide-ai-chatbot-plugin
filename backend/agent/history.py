@@ -65,13 +65,14 @@ async def find_rollback_point_for_turns(
     checkpointer: BaseCheckpointSaver,
     chat_id: int,
     qa_pair_ids: list[int],
-    first_question: str,
+    legacy_question: str | None,
 ) -> Rollback | None:
     """
     Find the checkpoint before the earliest removed turn that has a tagged run.
     Untagged turns failed before saving anything, so they are skipped. The exception
     is a first removed turn sent before runs were tagged, which is still in memory
-    and can't be located, so the whole memory is dropped.
+    and can't be located, so the whole memory is dropped. legacy_question is that
+    turn's question, or None when the first removed turn was sent after tagging.
 
     Returns None if nothing has to be rolled back.
     """
@@ -79,8 +80,10 @@ async def find_rollback_point_for_turns(
         rollback = await find_rollback_point(checkpointer, chat_id, qa_pair_id)
         if rollback is not None:
             return rollback
-        if qa_pair_id == qa_pair_ids[0] and await has_untagged_question(
-            checkpointer, chat_id, first_question
+        if (
+            qa_pair_id == qa_pair_ids[0]
+            and legacy_question is not None
+            and await has_untagged_question(checkpointer, chat_id, legacy_question)
         ):
             return Rollback(None)
     return None
