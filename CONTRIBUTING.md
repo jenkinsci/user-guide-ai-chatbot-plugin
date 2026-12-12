@@ -36,7 +36,7 @@ If you are a newcomer contributor and have any questions, please do not hesitate
 
 ## Which LLM should I use?
 The backend needs a large language model. Pick whatever best fits your machine:
-- **No GPU support:** use a hosted provider. `backend/.env.example` is already set up for [Groq](https://console.groq.com/), so all you need is a free API key to start with.
+- **No GPU support:** use a hosted provider. `backend/.env.example` is already set up for [Groq](https://console.groq.com/), so obtain an API key and configure it as described below. Also set `ENABLE_RERANKING="False"` in `backend/.env` unless you configure your own reranker; the example points to a private service that the local Docker setup does not start.
 - **If I want everything local:** use [Ollama](https://ollama.com/). It's slower on CPU, and the bigger models need a lot of RAM.
 
 ## Run Locally
@@ -49,7 +49,7 @@ See [IDE configuration](https://www.jenkins.io/doc/developer/development-environ
 
 ### Backend
 
-Copy `backend/.env.example` to `backend/.env`, then set `JWT_SECRET_KEY` and the API keys for your LLM provider. After that:
+Copy `backend/.env.example` to `backend/.env`, then set `JWT_SECRET_KEY` and the API keys for your LLM provider. Correct the example's quoting by setting `ALLOW_ORIGINS='["http://localhost:5173", "http://localhost:5172"]'` before starting the backend. After that:
 
 ```
 cd backend
@@ -77,7 +77,7 @@ INFO: Jenkins is fully up and running
 ```
 
 Open http://localhost:8080/jenkins/ and go to **Manage Jenkins > System > AI Chatbot Settings**.\
-Set the backend URL to `http://127.0.0.1:8000/`, and set the API key credential to the same value as `JWT_SECRET_KEY`.
+Set the backend URL to `http://127.0.0.1:8000/`. Create a Jenkins **Secret text** credential whose secret matches `JWT_SECRET_KEY` in `backend/.env`, then select that credential in **API Key Credential** and save the configuration.
 
 Maven builds the frontend for you. It downloads its own Node 22.14.0 into `frontend/node`, runs `npm install` and `npm run build`, and the build output goes to `src/main/webapp`. You don't need Node installed for this step.
 
@@ -105,7 +105,7 @@ The token has to be signed with your `JWT_SECRET_KEY`. Generate one from the `ba
 Then start the dev server:
 
 ```
-cd frontend
+cd ../frontend
 ```
 ```
 npm install
