@@ -2,5 +2,12 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "github>jenkinsci/renovate-config"
+  ],
+  "packageRules": [
+    {
+      "description": "Hold Python below 3.15 until onnxruntime (used by fastembed) ships 3.15 wheels, see microsoft/onnxruntime#33271",
+      "matchDepNames": ["python"],
+      "allowedVersions": "<3.15"
+    }
   ]
 }

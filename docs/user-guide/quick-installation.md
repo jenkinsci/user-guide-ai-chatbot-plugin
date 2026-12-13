@@ -6,7 +6,7 @@ This guide explains how to quickly set up the plugin to try it for the first tim
 
 Before you begin, ensure you have the following installed on your system:
 * **Git**
-* **Python**: 3.12+
+* **Python**: 3.12 to 3.14
 * **Docker**
 
 ### 2. Install the plugin on the Jenkins instance

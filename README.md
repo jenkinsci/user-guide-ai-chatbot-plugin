@@ -65,7 +65,7 @@ If you would like to contribute to the plugin, you can find the documentation he
 
 The Java plugin is in `src/`, the React UI in `frontend/` and the FastAPI backend, agent and data pipeline in `backend/`. End-to-end tests live in `e2e/`, and `docs/` is the source of the documentation site.
 
-To work you need JDK 21 or newer, Maven, Python 3.12 or newer and Docker. Node.js is needed for the frontend dev server, because Maven downloads its own copy for the build. The [Development Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/developing.html) shows how to start Jenkins and the backend locally, and the [Testing Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/testing.html) covers the test suites.
+To work you need JDK 21 or newer, Maven, Python 3.12 to 3.14 and Docker. Node.js is needed for the frontend dev server, because Maven downloads its own copy for the build. The [Development Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/developing.html) shows how to start Jenkins and the backend locally, and the [Testing Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/testing.html) covers the test suites.
 
 ## Contributing
 
