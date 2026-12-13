@@ -13,11 +13,15 @@ import hudson.Launcher;
 import hudson.model.AbstractBuild;
 import hudson.model.BuildListener;
 import hudson.model.FreeStyleProject;
+import hudson.model.Result;
+import hudson.tasks.junit.JUnitResultArchiver;
+import hudson.tasks.test.AbstractTestResultAction;
 import hudson.util.Secret;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 import org.htmlunit.WebResponse;
 import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
@@ -112,6 +116,57 @@ class ChatbotApiActionTest {
         assertEquals(
                 "Invalid or missing Workspace ID.",
                 readFile(j, "app", 1, "wrong-id", "src/App.java").getString("message"));
+    }
+
+    @Test
+    void sendsFailedTests(JenkinsRule j) throws Exception {
+        FreeStyleProject project = j.createFreeStyleProject("tests");
+        project.getBuildersList().add(new TestBuilder() {
+            @Override
+            public boolean perform(AbstractBuild<?, ?> build, Launcher launcher, BuildListener listener)
+                    throws InterruptedException, java.io.IOException {
+                StringBuilder cases = new StringBuilder(failingCase("testOld", "short trace"));
+                if (build.getNumber() == 2) {
+                    for (int i = 0; i < 11; i++) {
+                        cases.append(failingCase("testNew" + i, "x".repeat(3000)));
+                    }
+                }
+                build.getWorkspace()
+                        .child("report.xml")
+                        .write("<testsuite name=\"AppTest\">" + cases + "</testsuite>", "UTF-8");
+                return true;
+            }
+        });
+        project.getPublishersList().add(new JUnitResultArchiver("report.xml"));
+        j.buildAndAssertStatus(Result.UNSTABLE, project);
+        AbstractBuild<?, ?> build = j.buildAndAssertStatus(Result.UNSTABLE, project);
+
+        JSONObject tests = j.jenkins
+                .getExtensionList(ChatbotApiAction.class)
+                .get(0)
+                .getTestResults(build.getAction(AbstractTestResultAction.class));
+
+        assertEquals(12, tests.getInt("failed"));
+        JSONArray failedTests = tests.getJSONArray("failedTests");
+        assertEquals(10, failedTests.size());
+        for (Object item : failedTests) {
+            JSONObject failedTest = (JSONObject) item;
+            String name = failedTest.getString("name");
+            assertEquals("boom " + name.substring(name.lastIndexOf('.') + 1), failedTest.getString("errorDetails"));
+            if (name.equals("AppTest.testOld")) {
+                assertEquals(2, failedTest.getInt("age"));
+                assertEquals("short trace", failedTest.getString("stackTrace"));
+            } else {
+                assertEquals(1, failedTest.getInt("age"));
+                assertTrue(failedTest.getString("stackTrace").endsWith("[CONTENT TRUNCATED]"));
+                assertTrue(failedTest.getString("stackTrace").length() < 1600);
+            }
+        }
+    }
+
+    private static String failingCase(String name, String trace) {
+        return "<testcase classname=\"AppTest\" name=\"" + name + "\"><failure message=\"boom " + name + "\">"
+                + trace + "</failure></testcase>";
     }
 
     private static void configureSecret() {

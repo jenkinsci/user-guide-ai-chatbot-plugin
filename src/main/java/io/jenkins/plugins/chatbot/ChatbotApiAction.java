@@ -25,7 +25,9 @@ import hudson.model.Run;
 import hudson.scm.ChangeLogSet;
 import hudson.scm.ChangeLogSet.Entry;
 import hudson.security.ACL;
+import hudson.tasks.junit.CaseResult;
 import hudson.tasks.test.AbstractTestResultAction;
+import hudson.tasks.test.TestResult;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -52,6 +54,7 @@ import org.kohsuke.stapler.StaplerResponse2;
 public class ChatbotApiAction implements RootAction {
 
     private static final String BASE_URL = "chatbot-api";
+    private static final int MAX_FAILED_TESTS = 10;
 
     public String getIconFileName() {
         return null;
@@ -355,11 +358,7 @@ public class ChatbotApiAction implements RootAction {
         AbstractTestResultAction<?> testAction = run.getAction(AbstractTestResultAction.class);
 
         if (testAction != null) {
-            JSONObject tests = new JSONObject();
-            tests.put("total", testAction.getTotalCount());
-            tests.put("failed", testAction.getFailCount());
-            tests.put("skipped", testAction.getSkipCount());
-            buildDetails.put("testResults", tests);
+            buildDetails.put("testResults", getTestResults(testAction));
         }
 
         // 4. Execution Node (For classic projects, identifies where it ran)
@@ -422,6 +421,37 @@ public class ChatbotApiAction implements RootAction {
     /**
      * Helper utility to safely truncate long strings to preserve network efficiency.
      */
+    JSONObject getTestResults(AbstractTestResultAction<?> testAction) {
+        JSONObject tests = new JSONObject();
+        tests.put("total", testAction.getTotalCount());
+        tests.put("failed", testAction.getFailCount());
+        tests.put("skipped", testAction.getSkipCount());
+
+        JSONArray failedTests = new JSONArray();
+        for (TestResult test : testAction.getFailedTests()) {
+            if (failedTests.size() >= MAX_FAILED_TESTS) {
+                break;
+            }
+            JSONObject failedTest = new JSONObject();
+            failedTest.put("name", test.getFullName());
+            if (test.getErrorDetails() != null) {
+                failedTest.put("errorDetails", limitStringSize(test.getErrorDetails(), 500, false));
+            }
+            if (test.getErrorStackTrace() != null) {
+                failedTest.put("stackTrace", limitStringSize(test.getErrorStackTrace(), 1500, false));
+            }
+            // How many builds in a row this test has been failing, 1 means it broke in this build
+            if (test instanceof CaseResult) {
+                failedTest.put("age", ((CaseResult) test).getAge());
+            }
+            failedTests.add(failedTest);
+        }
+        if (!failedTests.isEmpty()) {
+            tests.put("failedTests", failedTests);
+        }
+        return tests;
+    }
+
     private String limitStringSize(String rawValue, int maxLength, boolean fromBottom) {
 
         if (rawValue == null) {
