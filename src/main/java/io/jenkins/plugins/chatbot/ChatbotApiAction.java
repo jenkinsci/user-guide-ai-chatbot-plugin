@@ -55,6 +55,7 @@ public class ChatbotApiAction implements RootAction {
 
     private static final String BASE_URL = "chatbot-api";
     private static final int MAX_FAILED_TESTS = 10;
+    private static final int MAX_FAILED_TEST_DETAILS = 4000;
 
     public String getIconFileName() {
         return null;
@@ -318,7 +319,7 @@ public class ChatbotApiAction implements RootAction {
     /**
      * Level 3: Appends specific execution logs, metrics, and metadata.
      */
-    private void addBuildContext(JSONObject rootNode, Run<?, ?> run) throws Exception {
+    void addBuildContext(JSONObject rootNode, Run<?, ?> run) throws Exception {
         JSONObject buildDetails = new JSONObject();
         buildDetails.put("number", run.getNumber());
 
@@ -418,15 +419,14 @@ public class ChatbotApiAction implements RootAction {
         // System.out.println(buildDetails);
     }
 
-    /**
-     * Helper utility to safely truncate long strings to preserve network efficiency.
-     */
-    JSONObject getTestResults(AbstractTestResultAction<?> testAction) {
+    private JSONObject getTestResults(AbstractTestResultAction<?> testAction) {
         JSONObject tests = new JSONObject();
         tests.put("total", testAction.getTotalCount());
         tests.put("failed", testAction.getFailCount());
         tests.put("skipped", testAction.getSkipCount());
 
+        // Errors and traces share one budget so a long list can't crowd the question out of the agent's history
+        int detailsLeft = MAX_FAILED_TEST_DETAILS;
         JSONArray failedTests = new JSONArray();
         for (TestResult test : testAction.getFailedTests()) {
             if (failedTests.size() >= MAX_FAILED_TESTS) {
@@ -434,15 +434,19 @@ public class ChatbotApiAction implements RootAction {
             }
             JSONObject failedTest = new JSONObject();
             failedTest.put("name", test.getFullName());
-            if (test.getErrorDetails() != null) {
-                failedTest.put("errorDetails", limitStringSize(test.getErrorDetails(), 500, false));
-            }
-            if (test.getErrorStackTrace() != null) {
-                failedTest.put("stackTrace", limitStringSize(test.getErrorStackTrace(), 1500, false));
-            }
-            // How many builds in a row this test has been failing, 1 means it broke in this build
+            // Builds in a row this test has failed, counting this one
             if (test instanceof CaseResult) {
                 failedTest.put("age", ((CaseResult) test).getAge());
+            }
+            if (test.getErrorDetails() != null && detailsLeft > 0) {
+                String errorDetails = limitStringSize(test.getErrorDetails(), Math.min(500, detailsLeft), false);
+                failedTest.put("errorDetails", errorDetails);
+                detailsLeft -= errorDetails.length();
+            }
+            if (test.getErrorStackTrace() != null && detailsLeft > 0) {
+                String stackTrace = limitStringSize(test.getErrorStackTrace(), Math.min(1500, detailsLeft), false);
+                failedTest.put("stackTrace", stackTrace);
+                detailsLeft -= stackTrace.length();
             }
             failedTests.add(failedTest);
         }
@@ -452,6 +456,9 @@ public class ChatbotApiAction implements RootAction {
         return tests;
     }
 
+    /**
+     * Helper utility to safely truncate long strings to preserve network efficiency.
+     */
     private String limitStringSize(String rawValue, int maxLength, boolean fromBottom) {
 
         if (rawValue == null) {

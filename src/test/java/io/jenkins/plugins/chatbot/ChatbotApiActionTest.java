@@ -12,10 +12,10 @@ import hudson.FilePath;
 import hudson.Launcher;
 import hudson.model.AbstractBuild;
 import hudson.model.BuildListener;
+import hudson.model.FreeStyleBuild;
 import hudson.model.FreeStyleProject;
 import hudson.model.Result;
 import hudson.tasks.junit.JUnitResultArchiver;
-import hudson.tasks.test.AbstractTestResultAction;
 import hudson.util.Secret;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
@@ -119,54 +119,87 @@ class ChatbotApiActionTest {
     }
 
     @Test
-    void sendsFailedTests(JenkinsRule j) throws Exception {
+    void failedTestsCarryTheirAge(JenkinsRule j) throws Exception {
+        FreeStyleProject project = junitProject(j, build -> {
+            String cases = failingCase("testOld", "old trace");
+            return build.getNumber() == 1 ? cases : cases + failingCase("testNew", "new trace");
+        });
+        j.buildAndAssertStatus(Result.UNSTABLE, project);
+        FreeStyleBuild build = j.buildAndAssertStatus(Result.UNSTABLE, project);
+
+        JSONArray failedTests = testResults(j, build).getJSONArray("failedTests");
+
+        assertEquals(2, failedTests.size());
+        assertFailedTest(failedTests.getJSONObject(0), "AppTest.testNew", 1, "new trace");
+        assertFailedTest(failedTests.getJSONObject(1), "AppTest.testOld", 2, "old trace");
+    }
+
+    @Test
+    void capsFailedTests(JenkinsRule j) throws Exception {
+        FreeStyleProject project = junitProject(j, build -> {
+            StringBuilder cases = new StringBuilder();
+            for (int i = 0; i < 12; i++) {
+                cases.append(failingCase("test" + i, "x".repeat(3000)));
+            }
+            return cases.toString();
+        });
+        FreeStyleBuild build = j.buildAndAssertStatus(Result.UNSTABLE, project);
+
+        JSONObject tests = testResults(j, build);
+        JSONArray failedTests = tests.getJSONArray("failedTests");
+
+        assertEquals(12, tests.getInt("failed"));
+        assertEquals(10, failedTests.size());
+        int details = 0;
+        for (int i = 0; i < failedTests.size(); i++) {
+            JSONObject failedTest = failedTests.getJSONObject(i);
+            assertTrue(failedTest.getString("name").startsWith("AppTest.test"));
+            assertEquals(1, failedTest.getInt("age"));
+            details += failedTest.optString("errorDetails").length();
+            details += failedTest.optString("stackTrace").length();
+        }
+        assertTrue(failedTests.getJSONObject(0).getString("stackTrace").endsWith("[CONTENT TRUNCATED]"));
+        assertFalse(failedTests.getJSONObject(9).has("stackTrace"));
+        // The last trace can go over by the truncation marker
+        assertTrue(details <= 4000 + "... [CONTENT TRUNCATED]".length(), "details: " + details);
+    }
+
+    private interface Report {
+        String cases(AbstractBuild<?, ?> build);
+    }
+
+    private static FreeStyleProject junitProject(JenkinsRule j, Report report) throws Exception {
         FreeStyleProject project = j.createFreeStyleProject("tests");
         project.getBuildersList().add(new TestBuilder() {
             @Override
             public boolean perform(AbstractBuild<?, ?> build, Launcher launcher, BuildListener listener)
                     throws InterruptedException, java.io.IOException {
-                StringBuilder cases = new StringBuilder(failingCase("testOld", "short trace"));
-                if (build.getNumber() == 2) {
-                    for (int i = 0; i < 11; i++) {
-                        cases.append(failingCase("testNew" + i, "x".repeat(3000)));
-                    }
-                }
                 build.getWorkspace()
                         .child("report.xml")
-                        .write("<testsuite name=\"AppTest\">" + cases + "</testsuite>", "UTF-8");
+                        .write("<testsuite name=\"AppTest\">" + report.cases(build) + "</testsuite>", "UTF-8");
                 return true;
             }
         });
         project.getPublishersList().add(new JUnitResultArchiver("report.xml"));
-        j.buildAndAssertStatus(Result.UNSTABLE, project);
-        AbstractBuild<?, ?> build = j.buildAndAssertStatus(Result.UNSTABLE, project);
+        return project;
+    }
 
-        JSONObject tests = j.jenkins
-                .getExtensionList(ChatbotApiAction.class)
-                .get(0)
-                .getTestResults(build.getAction(AbstractTestResultAction.class));
-
-        assertEquals(12, tests.getInt("failed"));
-        JSONArray failedTests = tests.getJSONArray("failedTests");
-        assertEquals(10, failedTests.size());
-        for (Object item : failedTests) {
-            JSONObject failedTest = (JSONObject) item;
-            String name = failedTest.getString("name");
-            assertEquals("boom " + name.substring(name.lastIndexOf('.') + 1), failedTest.getString("errorDetails"));
-            if (name.equals("AppTest.testOld")) {
-                assertEquals(2, failedTest.getInt("age"));
-                assertEquals("short trace", failedTest.getString("stackTrace"));
-            } else {
-                assertEquals(1, failedTest.getInt("age"));
-                assertTrue(failedTest.getString("stackTrace").endsWith("[CONTENT TRUNCATED]"));
-                assertTrue(failedTest.getString("stackTrace").length() < 1600);
-            }
-        }
+    private static JSONObject testResults(JenkinsRule j, FreeStyleBuild build) throws Exception {
+        JSONObject root = new JSONObject();
+        j.jenkins.getExtensionList(ChatbotApiAction.class).get(0).addBuildContext(root, build);
+        return root.getJSONObject("buildDetails").getJSONObject("testResults");
     }
 
     private static String failingCase(String name, String trace) {
-        return "<testcase classname=\"AppTest\" name=\"" + name + "\"><failure message=\"boom " + name + "\">"
-                + trace + "</failure></testcase>";
+        return "<testcase classname=\"AppTest\" name=\"" + name + "\"><failure message=\"boom " + name + "\">" + trace
+                + "</failure></testcase>";
+    }
+
+    private static void assertFailedTest(JSONObject failedTest, String name, int age, String trace) {
+        assertEquals(name, failedTest.getString("name"));
+        assertEquals(age, failedTest.getInt("age"));
+        assertEquals("boom " + name.substring("AppTest.".length()), failedTest.getString("errorDetails"));
+        assertEquals(trace, failedTest.getString("stackTrace"));
     }
 
     private static void configureSecret() {
