@@ -115,7 +115,7 @@ export default function ChatListItem({
           bgcolor: (theme) =>
             theme.palette.mode === "light" ? "grey.200" : "grey.700",
         },
-        "&:hover .chat-actions, &.Mui-selected .chat-actions": {
+        "&:hover .chat-actions, &.Mui-selected .chat-actions, & .chat-actions:focus-within": {
           opacity: 1,
           pointerEvents: "auto",
         },
@@ -203,6 +203,10 @@ export default function ChatListItem({
           pointerEvents: isActionActive ? "auto" : "none",
           transition: "opacity 0.2s ease-in-out",
           ml: 1,
+          "& button:focus-visible": {
+            outline: "2px solid currentColor",
+            outlineOffset: 2,
+          },
         }}
       >
         {isEditing ? (
@@ -245,6 +249,7 @@ export default function ChatListItem({
         ) : (
           <>
             <IconButton
+              aria-label="Rename"
               data-cy="edit-chat-history-item-title"
               size="small"
               onClick={handleStartEdit}
@@ -252,6 +257,7 @@ export default function ChatListItem({
               <EditOutlined fontSize="small" sx={{ fontSize: "1.1rem" }} />
             </IconButton>
             <IconButton
+              aria-label="Delete"
               data-cy="delete-chat-history-item"
               size="small"
               onClick={handleStartDelete}
