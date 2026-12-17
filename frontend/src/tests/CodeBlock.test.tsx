@@ -30,6 +30,7 @@ describe("CodeBlock", () => {
   test("shows code when there is no language", () => {
     render(<CodeBlock code="Hi Jenkins" language="" />);
     expect(screen.getByText("Hi Jenkins")).toBeDefined();
+    expect(screen.getByText("code")).toBeDefined();
   });
   test("copies the code and shows a check icon for 1.5 seconds", async () => {
     vi.useFakeTimers();

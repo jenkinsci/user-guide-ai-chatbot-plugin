@@ -131,6 +131,9 @@ describe("ChatListItem", () => {
       const { onEditChatTitle } = renderItem();
 
       fireEvent.click(screen.getByTestId("EditOutlinedIcon"));
+      fireEvent.change(screen.getByRole("textbox"), {
+         target: { value: "Something else" },
+       });
       fireEvent.click(screen.getByTestId("CloseOutlinedIcon"));
 
       expect(onEditChatTitle).not.toHaveBeenCalled();
