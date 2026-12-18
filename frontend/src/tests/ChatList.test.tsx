@@ -151,6 +151,7 @@ describe("ChatList", () => {
       vi.mocked(apiCall).mockResolvedValue({
         ok: false,
         status: 500,
+        json: async () => ({ items: [] }),
       } as Response);
 
       await renderList();
