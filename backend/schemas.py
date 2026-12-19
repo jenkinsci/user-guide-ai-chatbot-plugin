@@ -209,3 +209,4 @@ class PaginatedQAResponse(BaseModel):
     total_items: int
     limit: int
     offset: int
+    is_answering: bool = False

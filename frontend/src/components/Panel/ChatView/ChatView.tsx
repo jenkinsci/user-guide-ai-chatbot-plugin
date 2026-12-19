@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState, useRef } from "react";
 import { ChatPlaceholder } from "./ChatPlaceholder/ChatPlaceholder";
 import ChatContent from "./ChatContent/ChatContent";
 import ChatFooter from "./ChatFooter/ChatFooter";
-import { apiCall } from "../../../api/api";
+import { ApiError, apiCall } from "../../../api/api";
 import {
   ChatEntity,
   QAPairEntity,
@@ -17,6 +17,10 @@ interface ChatViewProps {
 }
 
 const QA_PAIR_LIMIT = 10;
+const MAX_QA_PAIR_LIMIT = 100;
+const ANSWER_POLL_MS = 2000;
+// Stop takes the send button's place, so a double click on send must not hit it
+const STOP_ARM_MS = 600;
 
 export default function ChatView({
   activeChatId,
@@ -24,23 +28,82 @@ export default function ChatView({
 }: ChatViewProps) {
   const [messages, setMessages] = useState<QAPairEntity[]>([]);
   const [isBotAnswering, setIsBotAnswering] = useState<boolean>(false);
+  // An answer the server is still generating that this view is not streaming,
+  // e.g. after a reload in the middle of an answer
+  const [isRemoteAnswering, setIsRemoteAnswering] = useState<boolean>(false);
+  const isAnswering = isBotAnswering || isRemoteAnswering;
   const [inputValue, setInputValue] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
-  const [offset, setOffset] = useState<number>(0);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  // Keyed by the turn id, since the stream confirms only that one
+  const [failedEdit, setFailedEdit] = useState<{
+    qaPairId: number;
+    text: string;
+  } | null>(null);
 
   const skipResetRef = useRef(false);
+  const streamChatIdRef = useRef<number | null>(null);
+  // The turn being streamed, known once the server has started its answer
+  const streamQaPairIdRef = useRef<number | null>(null);
+  const stopRequestedRef = useRef(false);
+  const [isStopArmed, setIsStopArmed] = useState<boolean>(true);
+  const stopArmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The chat on screen, for async work that started while another chat was open
+  const activeChatIdRef = useRef<number | null>(activeChatId);
+  // The sent pair shown before the server has given it an id
+  const unconfirmedQaIdRef = useRef<number | null>(null);
+  // Bumped by every reload, so history requests started before it are ignored
+  const fetchGenerationRef = useRef(0);
+  // The reload in flight, which a send waits for so it cannot replace the new turn
+  const pendingReloadRef = useRef<Promise<boolean> | null>(null);
+  // Cancels a send that is still waiting for that reload, used by Stop
+  const cancelWaitingSendRef = useRef<(() => void) | null>(null);
+  // What the latest history load said, read by a send right after it waited
+  const isRemoteAnsweringRef = useRef(false);
+  const isPollingRef = useRef(false);
 
+  useEffect(() => {
+    activeChatIdRef.current = activeChatId;
+  }, [activeChatId]);
+
+  // The view is remounted when the user opens another chat. Its answer keeps
+  // running on the server and shows up again when that chat is opened.
+  const isMountedRef = useRef(false);
+  const streamReaderRef =
+    useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      // A stop pressed before "started" is sent from the stream, so keep reading
+      if (stopRequestedRef.current && streamQaPairIdRef.current === null)
+        return;
+      streamReaderRef.current?.cancel().catch(() => {});
+    };
+  }, []);
+
+  // A reload replaces the list in one step instead of emptying it first, so the
+  // loaded turns (and any question being edited) stay on screen meanwhile
   const fetchMessages = useCallback(
-    async (pairOffset: number) => {
+    async (
+      chatId: number,
+      pairOffset: number,
+      replace = false,
+      limit = QA_PAIR_LIMIT,
+    ): Promise<boolean> => {
+      const generation = fetchGenerationRef.current;
+      const isCurrent = () =>
+        generation === fetchGenerationRef.current &&
+        activeChatIdRef.current === chatId;
       setLoading(true);
 
       try {
         const response = await apiCall({
           method: "GET",
-          path: `chats/${activeChatId}?limit=${QA_PAIR_LIMIT}&offset=${pairOffset}`,
+          path: `chats/${chatId}?limit=${limit}&offset=${pairOffset}`,
         });
 
         if (!response.ok) {
@@ -48,6 +111,8 @@ export default function ChatView({
         }
 
         const data = await response.json();
+
+        if (!isCurrent()) return false;
 
         const newMessages = data["items"]
           .map(
@@ -61,33 +126,125 @@ export default function ChatView({
           )
           .reverse();
 
-        if (newMessages.length < QA_PAIR_LIMIT) {
+        if (pairOffset === 0) {
+          isRemoteAnsweringRef.current = Boolean(data["is_answering"]);
+          setIsRemoteAnswering(isRemoteAnsweringRef.current);
+        }
+
+        if (replace) {
+          setHasMoreOlder(newMessages.length === limit);
+          setMessages(newMessages);
+          return true;
+        }
+
+        if (newMessages.length < limit) {
           setHasMoreOlder(false);
         }
 
-        setOffset((old) => old + QA_PAIR_LIMIT);
-
         setMessages((old) => {
-          const newState = [...newMessages, ...old];
-          return newState;
+          const loadedIds = new Set(old.map((m) => m.id));
+          return [
+            ...newMessages.filter((m: QAPairEntity) => !loadedIds.has(m.id)),
+            ...old,
+          ];
         });
+        return true;
       } catch (error) {
-        console.error("Failed to fetch older messages:", error);
-        setErrorMessage("Failed to load chat history. Please try again.");
+        if (isCurrent()) {
+          console.error("Failed to fetch older messages:", error);
+          setErrorMessage("Failed to load chat history. Please try again.");
+        }
+        return false;
       } finally {
-        setLoading(false);
+        // A newer reload is still loading
+        if (generation === fetchGenerationRef.current) setLoading(false);
       }
     },
-    [activeChatId],
+    [],
   );
 
-  const onLoadOlder = () => fetchMessages(offset);
+  // Every loaded pair with a server id exists on the server, newest first, so
+  // their count is the offset. It stays right after edit and retry replace turns.
+  const onLoadOlder = () => {
+    // Wait until the server confirms the new turn
+    if (!activeChatId || loading || unconfirmedQaIdRef.current !== null) return;
+    const confirmedPairs = messages.filter(
+      (m) => m.id !== unconfirmedQaIdRef.current,
+    ).length;
+    fetchMessages(activeChatId, confirmedPairs);
+  };
+
+  // pairsToKeep keeps already loaded turns on screen
+  const reloadMessages = useCallback(
+    async (chatId: number, pairsToKeep = QA_PAIR_LIMIT) => {
+      if (activeChatIdRef.current !== chatId) return false;
+      fetchGenerationRef.current += 1;
+      const reload = (async () => {
+        const firstPage = Math.min(
+          MAX_QA_PAIR_LIMIT,
+          Math.max(QA_PAIR_LIMIT, pairsToKeep),
+        );
+        if (!(await fetchMessages(chatId, 0, true, firstPage))) return false;
+        // Older pages, e.g. for a failed edit far back
+        for (let offset = firstPage; offset < pairsToKeep;) {
+          const limit = Math.min(MAX_QA_PAIR_LIMIT, pairsToKeep - offset);
+          if (!(await fetchMessages(chatId, offset, false, limit)))
+            return false;
+          offset += limit;
+        }
+        return true;
+      })();
+      pendingReloadRef.current = reload;
+      try {
+        return await reload;
+      } finally {
+        if (pendingReloadRef.current === reload)
+          pendingReloadRef.current = null;
+      }
+    },
+    [fetchMessages],
+  );
+
+  // Show the answer once the server finishes it
+  useEffect(() => {
+    if (!isRemoteAnswering || !activeChatId) return;
+
+    const interval = setInterval(async () => {
+      // A slow check must not overlap the next one
+      if (isPollingRef.current) return;
+      isPollingRef.current = true;
+      try {
+        const response = await apiCall({
+          method: "GET",
+          path: `chats/${activeChatId}?limit=1&offset=0`,
+        });
+        const { is_answering: isAnsweringNow } = await response.json();
+        // Skip if a stop already reloaded the chat
+        if (!isAnsweringNow && isRemoteAnsweringRef.current) {
+          await reloadMessages(activeChatId);
+        }
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          // The chat was deleted, which also stopped its answer
+          isRemoteAnsweringRef.current = false;
+          setIsRemoteAnswering(false);
+          return;
+        }
+        console.error("Failed to check the answer status:", error);
+      } finally {
+        isPollingRef.current = false;
+      }
+    }, ANSWER_POLL_MS);
+
+    return () => clearInterval(interval);
+  }, [isRemoteAnswering, activeChatId, reloadMessages]);
 
   useEffect(() => {
     if (!activeChatId) {
       setMessages([]);
-      setOffset(0);
       setHasMoreOlder(true);
+      isRemoteAnsweringRef.current = false;
+      setIsRemoteAnswering(false);
       return;
     }
 
@@ -96,14 +253,9 @@ export default function ChatView({
       return;
     }
 
-    const initialFetch = async () => {
-      setMessages([]);
-      setOffset(0);
-      setHasMoreOlder(true);
-      await fetchMessages(0);
-    };
-
-    initialFetch();
+    isRemoteAnsweringRef.current = false;
+    setIsRemoteAnswering(false);
+    reloadMessages(activeChatId);
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChatId]);
@@ -132,28 +284,97 @@ export default function ChatView({
     return newChat.id;
   };
 
+  // Targets the answer by id, in case another tab replaced it
+  const requestStop = async (chatId: number, qaPairId: number) => {
+    const response = await apiCall({
+      method: "POST",
+      path: `chats/${chatId}/stop?qa_pair_id=${qaPairId}`,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP Error: ${response.status}`);
+    }
+    return Boolean((await response.json())["stopped"]);
+  };
+
+  // Keeps a newer draft
+  const restoreDraft = (prompt: string) =>
+    setInputValue((current) => (current.trim() ? current : prompt));
+
   const onSendMessage = async (
     prompt: string,
-    customRollbackState?: QAPairEntity[],
+    rollbackSnapshot?: { messages: QAPairEntity[] },
+    request?: { method: "POST" | "PUT"; path: string; payload?: object },
+    editedQaPairId?: number,
   ) => {
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || isAnswering) return;
 
-    setInputValue("");
+    // Keep the draft on edit and retry
+    if (!request) setInputValue("");
+    // Edit and retry remove turns, so a reopened edit box would be out of date
+    if (request) setFailedEdit(null);
     setIsBotAnswering(true);
     setErrorMessage(null);
+    stopRequestedRef.current = false;
+    setIsStopArmed(false);
+    if (stopArmTimerRef.current) clearTimeout(stopArmTimerRef.current);
+    stopArmTimerRef.current = setTimeout(
+      () => setIsStopArmed(true),
+      STOP_ARM_MS,
+    );
 
-    let snapshot: QAPairEntity[] = [];
+    // Once the server accepts the request it has changed the chat (new turn, or
+    // turns removed by edit and retry), so a failure after that must not restore
+    // the old view
+    let accepted = false;
+    let chatId: number | null = null;
 
-    setMessages((prev) => {
-      snapshot = customRollbackState || [...prev];
-      return prev;
-    });
+    // React may run state updaters later than the call, so the snapshot is filled
+    // by one and restored by another, which runs after it
+    const snapshot = rollbackSnapshot ?? { messages: [] };
 
     try {
+      // A history reload replaces the whole list, so it has to land before the new
+      // turn is added, e.g. a send right after the chat was opened. Stop cancels
+      // the send while it waits, which is also the way out if the reload hangs.
+      let waited = false;
+      while (pendingReloadRef.current) {
+        const pendingReload = pendingReloadRef.current;
+        const reloadLanded = await new Promise<boolean>((resolve) => {
+          cancelWaitingSendRef.current = () => resolve(false);
+          pendingReload.then(
+            () => resolve(true),
+            () => resolve(true),
+          );
+        });
+        cancelWaitingSendRef.current = null;
+
+        if (!reloadLanded) {
+          restoreDraft(prompt);
+          return;
+        }
+        waited = true;
+      }
+      if (waited) {
+        if (isRemoteAnsweringRef.current) {
+          // Same as a 409: nothing is sent, the running answer is shown instead
+          restoreDraft(prompt);
+          setErrorMessage("An answer is still being generated in this chat.");
+          return;
+        }
+      }
+
+      if (!rollbackSnapshot) {
+        setMessages((prev) => {
+          snapshot.messages = [...prev];
+          return prev;
+        });
+      }
+
       let newChatId;
       if (!activeChatId) newChatId = await createChat(prompt);
 
-      const chatId = newChatId || activeChatId;
+      chatId = newChatId || activeChatId;
+      streamChatIdRef.current = chatId;
       const tempQaId = Date.now();
 
       const optimisticQaPair = new QAPairEntity({
@@ -172,20 +393,24 @@ export default function ChatView({
         },
       });
 
+      unconfirmedQaIdRef.current = tempQaId;
       setMessages((prev) => [...prev, optimisticQaPair]);
 
-      const response = await apiCall({
-        method: "POST",
-        path: "messages/send",
-        payload: {
-          chat_id: chatId,
-          content: prompt,
+      const response = await apiCall(
+        request ?? {
+          method: "POST",
+          path: "messages/send",
+          payload: {
+            chat_id: chatId,
+            content: prompt,
+          },
         },
-      });
+      );
 
       if (!response.ok) {
         throw new Error(`HTTP Error: ${response.status}`);
       }
+      accepted = true;
 
       if (!response.body) {
         throw new Error("ReadableStream is not supported.");
@@ -194,11 +419,24 @@ export default function ChatView({
       const streamReader = response.body.getReader();
       const textDecoder = new TextDecoder("utf-8");
 
+      streamReaderRef.current = streamReader;
+      if (!isMountedRef.current && !stopRequestedRef.current) {
+        await streamReader.cancel();
+        return;
+      }
+
       let isStreamComplete = false;
+      let hasEnded = false;
+      let generationError: string | null = null;
       let actualQaPairId: number | null = null;
       let buffer = "";
 
       while (!isStreamComplete) {
+        // Unmounted with a pending stop, which is sent once the turn id is known
+        if (!isMountedRef.current && actualQaPairId !== null) {
+          await streamReader.cancel();
+          return;
+        }
         const { value, done } = await streamReader.read();
         isStreamComplete = done;
 
@@ -211,8 +449,32 @@ export default function ChatView({
             try {
               const data = JSON.parse(line);
 
-              if (data["qa_pair_data"]) {
-                actualQaPairId = data["qa_pair_data"];
+              if (data["qa_pair_id"]) {
+                actualQaPairId = data["qa_pair_id"];
+                streamQaPairIdRef.current = actualQaPairId;
+                unconfirmedQaIdRef.current = null;
+              }
+
+              if (["done", "stopped", "error"].includes(data["event"])) {
+                hasEnded = true;
+              }
+
+              if (data["event"] === "error") {
+                generationError = data["detail"] || "Generation failed";
+              }
+
+              // Stop was pressed before the server had started the answer
+              if (
+                data["event"] === "started" &&
+                stopRequestedRef.current &&
+                actualQaPairId !== null
+              ) {
+                requestStop(chatId!, actualQaPairId).catch((error) => {
+                  console.error("Failed to stop the answer:", error);
+                  setErrorMessage(
+                    "Failed to stop the answer. Please try again.",
+                  );
+                });
               }
 
               const newContent: string = data["content"] || "";
@@ -257,45 +519,163 @@ export default function ChatView({
           }
         }
       }
+
+      if (!hasEnded) {
+        throw new Error("The answer stream closed before the answer ended.");
+      }
+
+      // The streamed text may not match what was saved, so show the server's copy
+      if (generationError && isMountedRef.current) {
+        setErrorMessage(`${generationError}. Reloading the chat.`);
+        await reloadMessages(chatId!);
+      }
     } catch (error) {
+      // The user opened another chat, so the answer is left to the server
+      if (!isMountedRef.current) return;
+
       console.error("Error during message streaming:", error);
 
-      setMessages(snapshot);
-
-      setInputValue(prompt);
-
-      setErrorMessage("Failed to send the message. Please try again.");
+      if (error instanceof ApiError && error.status === 409 && chatId) {
+        // The chat already has an answer running that this view did not start.
+        // Nothing was sent; show that answer so it can be stopped
+        setMessages(() => snapshot.messages);
+        restoreDraft(prompt);
+        setErrorMessage("An answer is still being generated in this chat.");
+        await reloadMessages(chatId);
+      } else if (accepted && chatId) {
+        // The answer keeps running on the server; show the chat as it is there
+        setErrorMessage(
+          "Lost the connection to the answer. Reloading the chat.",
+        );
+        await reloadMessages(chatId);
+      } else if (
+        error instanceof ApiError &&
+        error.status === 404 &&
+        request &&
+        chatId
+      ) {
+        // Another tab already replaced or removed this turn. The snapshot may be
+        // stale, but it has no unsent turn if the reload fails too
+        setMessages(() => snapshot.messages);
+        setErrorMessage(
+          "This message was changed or removed elsewhere. Reloading the chat.",
+        );
+        await reloadMessages(chatId);
+      } else if (request && chatId) {
+        // The request may still have reached the server, so the restored turns are
+        // checked against it. An edit's text goes back into its own edit box.
+        setMessages(() => snapshot.messages);
+        if (editedQaPairId !== undefined) {
+          setFailedEdit({ qaPairId: editedQaPairId, text: prompt });
+        }
+        setErrorMessage("Failed to send the message. Please try again.");
+        await reloadMessages(chatId, snapshot.messages.length);
+      } else {
+        setMessages(() => snapshot.messages);
+        restoreDraft(prompt);
+        setErrorMessage("Failed to send the message. Please try again.");
+      }
     } finally {
+      unconfirmedQaIdRef.current = null;
+      streamChatIdRef.current = null;
+      streamQaPairIdRef.current = null;
+      streamReaderRef.current = null;
       setIsBotAnswering(false);
     }
   };
 
+  // The stream ends by itself once the server has saved the stopped answer
+  const onStopAnswer = async () => {
+    // Nothing was sent yet, so cancelling the send is enough
+    if (cancelWaitingSendRef.current) {
+      cancelWaitingSendRef.current();
+      return;
+    }
+
+    // If the server has not started the answer yet, the stream stops it on "started"
+    stopRequestedRef.current = true;
+
+    const chatId = streamChatIdRef.current ?? activeChatId;
+    if (!chatId) return;
+
+    // The answer this view streams, or else the running one, which is the newest turn
+    const qaPairId = streamChatIdRef.current
+      ? streamQaPairIdRef.current
+      : (messages[messages.length - 1]?.id ?? null);
+    if (qaPairId === null) return;
+
+    try {
+      const stopped = await requestStop(chatId, qaPairId);
+      // A new answer may have started while the stop was pending
+      if (isRemoteAnsweringRef.current) {
+        const reloaded = await reloadMessages(chatId);
+        if (reloaded && !stopped && isRemoteAnsweringRef.current) {
+          setErrorMessage(
+            "A new answer is running. Press Stop again to stop it.",
+          );
+        }
+      }
+    } catch (error) {
+      console.error("Failed to stop the answer:", error);
+      setErrorMessage("Failed to stop the answer. Please try again.");
+    }
+  };
+
   const onEditMessage = async (question: QuestionEntity, newText: string) => {
-    let snapshot: QAPairEntity[] = [];
+    // During a reload the turns about to be removed may not be the server's
+    if (isAnswering || pendingReloadRef.current) return;
+    const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
+    if (qaPairId === undefined) return;
+
+    // Drop pending history loads
+    fetchGenerationRef.current += 1;
+    setLoading(false);
+
+    const snapshot = { messages: [] as QAPairEntity[] };
 
     setMessages((prev) => {
-      snapshot = [...prev];
+      snapshot.messages = [...prev];
       const targetIndex = prev.findIndex((m) => m.question.id === question.id);
 
       if (targetIndex === -1) return prev;
       return prev.slice(0, targetIndex);
     });
 
-    await onSendMessage(newText, snapshot);
+    await onSendMessage(
+      newText,
+      snapshot,
+      {
+        method: "PUT",
+        path: `messages/${qaPairId}/edit`,
+        payload: { new_content: newText },
+      },
+      qaPairId,
+    );
   };
 
   const onRetryMessage = async (question: QuestionEntity) => {
-    let snapshot: QAPairEntity[] = [];
+    if (isAnswering || pendingReloadRef.current) return;
+    const qaPairId = messages.find((m) => m.question.id === question.id)?.id;
+    if (qaPairId === undefined) return;
+
+    // Drop pending history loads
+    fetchGenerationRef.current += 1;
+    setLoading(false);
+
+    const snapshot = { messages: [] as QAPairEntity[] };
 
     setMessages((prev) => {
-      snapshot = [...prev];
+      snapshot.messages = [...prev];
       const targetIndex = prev.findIndex((m) => m.question.id === question.id);
 
       if (targetIndex === -1) return prev;
       return prev.slice(0, targetIndex);
     });
 
-    await onSendMessage(question.content, snapshot);
+    await onSendMessage(question.content, snapshot, {
+      method: "POST",
+      path: `messages/${qaPairId}/retry`,
+    });
   };
 
   const onUploadContext = async () => {
@@ -329,8 +709,9 @@ export default function ChatView({
   };
 
   const isBotReasoning =
-    isBotAnswering &&
-    messages[messages.length - 1]?.answer?.content?.length === 0;
+    isRemoteAnswering ||
+    (isBotAnswering &&
+      messages[messages.length - 1]?.answer?.content?.length === 0);
 
   return (
     <>
@@ -343,8 +724,10 @@ export default function ChatView({
           key={activeChatId}
           messages={messages}
           isBotReasoning={isBotReasoning}
+          isAnswering={isAnswering}
           onEditMessage={onEditMessage}
           onRetryMessage={onRetryMessage}
+          failedEdit={failedEdit}
           isLoadingOlder={loading}
           hasMoreOlder={hasMoreOlder}
           onLoadOlder={onLoadOlder}
@@ -353,6 +736,9 @@ export default function ChatView({
       <ChatFooter
         activeChatId={activeChatId}
         onSendMessage={(prompt) => onSendMessage(prompt)}
+        isAnswering={isAnswering}
+        canStop={isStopArmed}
+        onStopAnswer={onStopAnswer}
         onUploadContext={onUploadContext}
         inputValue={inputValue}
         setInputValue={setInputValue}

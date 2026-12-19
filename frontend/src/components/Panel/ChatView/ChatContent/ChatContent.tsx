@@ -18,16 +18,20 @@ const formatGroupDate = (dateString: string | Date) => {
 export default function ChatContent({
   messages,
   isBotReasoning,
+  isAnswering,
   onEditMessage,
   onRetryMessage,
+  failedEdit = null,
   onLoadOlder,
   isLoadingOlder = false,
   hasMoreOlder = false,
 }: {
   messages: QAPairEntity[];
   isBotReasoning: boolean;
+  isAnswering: boolean;
   onEditMessage: (m: QuestionEntity, newText: string) => void;
   onRetryMessage: (m: QuestionEntity) => void;
+  failedEdit?: { qaPairId: number; text: string } | null;
   onLoadOlder: () => void;
   isLoadingOlder?: boolean;
   hasMoreOlder?: boolean;
@@ -187,9 +191,18 @@ export default function ChatContent({
             >
               {m.question && (
                 <Message
-                  key={`question-${m.question.id}`}
+                  // A failed edit opens a new box, so its text is not lost to old state
+                  key={
+                    failedEdit?.qaPairId === m.id
+                      ? `question-${m.id}-failed-edit`
+                      : `question-${m.id}`
+                  }
                   message={m.question}
                   onEditConfirm={onEditConfirm}
+                  failedEditText={
+                    failedEdit?.qaPairId === m.id ? failedEdit.text : undefined
+                  }
+                  actionsDisabled={isAnswering}
                 />
               )}
               {m.answer && m.answer.content.length > 0 && (
@@ -197,6 +210,7 @@ export default function ChatContent({
                   key={`answer-${m.answer.id}`}
                   message={m.answer}
                   onRetry={() => onRetry(m.question!)}
+                  actionsDisabled={isAnswering}
                 />
               )}
             </Box>
