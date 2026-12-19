@@ -276,7 +276,7 @@ mvn<span class="w"> </span>clean<span class="w"> </span>hpi:run
 </pre></div>
 </div>
 <ol class="arabic simple" start="2">
-<li><p>In a <strong>second terminal</strong>, start the backend in Python:</p></li>
+<li><p>In a <strong>second terminal</strong>, start the backend in Python. <code class="docutils literal notranslate"><span class="pre">run.py</span> <span class="pre">install</span></code> builds the virtualenv with the Python you run it with, so use Python 3.12 to 3.14. If you use pyenv and don’t have 3.14 installed, run <code class="docutils literal notranslate"><span class="pre">pyenv</span> <span class="pre">shell</span> <span class="pre">3.12</span></code> (or 3.13) first, because <code class="docutils literal notranslate"><span class="pre">backend/.python-version</span></code> asks for 3.14.</p></li>
 </ol>
 <div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="c1"># Navigate to the backend folder and start the dev server</span>
 <span class="nb">cd</span><span class="w"> </span>backend

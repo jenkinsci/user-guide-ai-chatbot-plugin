@@ -269,7 +269,7 @@
 <p>Before you begin, ensure you have the following installed on your system:</p>
 <ul class="simple">
 <li><p><strong>Git</strong></p></li>
-<li><p><strong>Python</strong>: 3.12+</p></li>
+<li><p><strong>Python</strong>: 3.12 or newer, only to run the launcher script. The backend runs in Docker on Python 3.14, so a newer Python on your machine works.</p></li>
 <li><p><strong>Docker</strong></p></li>
 </ul>
 </section>
@@ -323,9 +323,8 @@ Change the following vars:</p>
 </section>
 <section id="run-the-project">
 <h2>7. Run the project<a class="headerlink" href="#run-the-project" title="Link to this heading">¶</a></h2>
-<p>Execute the following command:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">cd</span><span class="w"> </span>backend
-python<span class="w"> </span>run.py<span class="w"> </span>prod
+<p>From the project folder, execute the following command:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>python<span class="w"> </span>backend/run.py<span class="w"> </span>prod
 </pre></div>
 </div>
 </section>
