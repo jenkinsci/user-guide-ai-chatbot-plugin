@@ -5,7 +5,10 @@ import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.JWTVerifier;
 import com.cloudbees.plugins.credentials.CredentialsMatchers;
+import com.cloudbees.plugins.credentials.CredentialsParameterValue;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
+import com.cloudbees.plugins.credentials.common.PasswordCredentials;
+import com.cloudbees.plugins.credentials.common.StandardCredentials;
 import com.cloudbees.plugins.credentials.domains.URIRequirementBuilder;
 import hudson.Extension;
 import hudson.FilePath;
@@ -13,6 +16,7 @@ import hudson.model.AbstractBuild;
 import hudson.model.AbstractProject;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
+import hudson.model.Fingerprint;
 import hudson.model.Item;
 import hudson.model.Job;
 import hudson.model.Node;
@@ -28,14 +32,23 @@ import hudson.security.ACL;
 import hudson.tasks.junit.CaseResult;
 import hudson.tasks.test.AbstractTestResultAction;
 import hudson.tasks.test.TestResult;
+import hudson.util.Secret;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import jenkins.model.Jenkins;
 import jenkins.scm.RunWithSCM;
 import net.sf.json.JSONArray;
@@ -53,9 +66,15 @@ import org.kohsuke.stapler.StaplerResponse2;
 @Extension
 public class ChatbotApiAction implements RootAction {
 
+    private static final Logger LOGGER = Logger.getLogger(ChatbotApiAction.class.getName());
     private static final String BASE_URL = "chatbot-api";
     private static final int MAX_FAILED_TESTS = 10;
     private static final int MAX_FAILED_TEST_DETAILS = 4000;
+    private static final int MAX_FAILED_TEST_NAME = 300;
+    // Shorter secrets would mask common words like "test" all over a stack trace
+    private static final int MIN_MASKED_SECRET_LENGTH = 6;
+    // Password parameters belong to this run, so they get a lower floor
+    private static final int MIN_MASKED_PARAMETER_LENGTH = 3;
 
     public String getIconFileName() {
         return null;
@@ -359,7 +378,7 @@ public class ChatbotApiAction implements RootAction {
         AbstractTestResultAction<?> testAction = run.getAction(AbstractTestResultAction.class);
 
         if (testAction != null) {
-            buildDetails.put("testResults", getTestResults(testAction));
+            buildDetails.put("testResults", getTestResults(testAction, run));
         }
 
         // 4. Execution Node (For classic projects, identifies where it ran)
@@ -419,7 +438,7 @@ public class ChatbotApiAction implements RootAction {
         // System.out.println(buildDetails);
     }
 
-    private JSONObject getTestResults(AbstractTestResultAction<?> testAction) {
+    private JSONObject getTestResults(AbstractTestResultAction<?> testAction, Run<?, ?> run) {
         JSONObject tests = new JSONObject();
         tests.put("total", testAction.getTotalCount());
         tests.put("failed", testAction.getFailCount());
@@ -428,23 +447,36 @@ public class ChatbotApiAction implements RootAction {
         // Errors and traces share one budget so a long list can't crowd the question out of the agent's history
         int detailsLeft = MAX_FAILED_TEST_DETAILS;
         JSONArray failedTests = new JSONArray();
-        for (TestResult test : testAction.getFailedTests()) {
-            if (failedTests.size() >= MAX_FAILED_TESTS) {
-                break;
+        // getFailedTests loads the whole report from disk, so don't call it when nothing failed
+        List<? extends TestResult> failed = testAction.getFailCount() > 0 ? testAction.getFailedTests() : List.of();
+        failed = failed.subList(0, Math.min(failed.size(), MAX_FAILED_TESTS));
+        // Aggregated reports, like a matrix build's, hold tests that ran and bound credentials in other builds
+        Set<Run<?, ?>> runs = new LinkedHashSet<>();
+        runs.add(run);
+        for (TestResult test : failed) {
+            if (test.getRun() != null) {
+                runs.add(test.getRun());
             }
+        }
+        List<String> secrets = failed.isEmpty() ? List.of() : getSecretValues(run, runs);
+        for (TestResult test : failed) {
             JSONObject failedTest = new JSONObject();
-            failedTest.put("name", test.getFullName());
+            // Parameterized tests can carry their arguments in the name
+            failedTest.put(
+                    "name", limitStringSize(maskSecrets(test.getFullName(), secrets), MAX_FAILED_TEST_NAME, false));
             // Builds in a row this test has failed, counting this one
             if (test instanceof CaseResult) {
                 failedTest.put("age", ((CaseResult) test).getAge());
             }
             if (test.getErrorDetails() != null && detailsLeft > 0) {
-                String errorDetails = limitStringSize(test.getErrorDetails(), Math.min(500, detailsLeft), false);
+                String errorDetails = limitStringSize(
+                        maskSecrets(test.getErrorDetails(), secrets), Math.min(500, detailsLeft), false);
                 failedTest.put("errorDetails", errorDetails);
                 detailsLeft -= errorDetails.length();
             }
             if (test.getErrorStackTrace() != null && detailsLeft > 0) {
-                String stackTrace = limitStringSize(test.getErrorStackTrace(), Math.min(1500, detailsLeft), false);
+                String stackTrace = limitStringSize(
+                        maskSecrets(test.getErrorStackTrace(), secrets), Math.min(1500, detailsLeft), false);
                 failedTest.put("stackTrace", stackTrace);
                 detailsLeft -= stackTrace.length();
             }
@@ -454,6 +486,126 @@ public class ChatbotApiAction implements RootAction {
             tests.put("failedTests", failedTests);
         }
         return tests;
+    }
+
+    /**
+     * Secrets the build used. Test reports are not masked like the console log is.
+     */
+    private List<String> getSecretValues(Run<?, ?> run, Set<Run<?, ?>> testRuns) {
+        List<String> secrets = new ArrayList<>();
+        // Tests aggregated from other jobs could use credentials only those jobs can see.
+        // Two credentials can share an id in different folders, so keep both.
+        Set<Job<?, ?>> jobs = new LinkedHashSet<>();
+        for (Run<?, ?> testRun : testRuns) {
+            jobs.add(testRun.getParent());
+        }
+        Set<StandardCredentials> credentialsList = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Job<?, ?> job : jobs) {
+            // A provider that can't list or resolve its secrets right now must not drop the build context
+            try {
+                credentialsList.addAll(
+                        CredentialsProvider.lookupCredentialsInItem(StandardCredentials.class, job, ACL.SYSTEM2));
+            } catch (RuntimeException e) {
+                LOGGER.log(Level.FINE, "Could not list credentials of " + job.getFullName() + " while masking", e);
+            }
+        }
+        // Reading a secret can call out to an external store, so only read the ones this run used.
+        // Jenkins records that use unless credential tracking is turned off.
+        boolean tracked = Boolean.parseBoolean(
+                System.getProperty(CredentialsProvider.class.getSimpleName() + ".fingerprintEnabled", "true"));
+        for (StandardCredentials credentials : credentialsList) {
+            if (!tracked || usedBy(credentials, testRuns)) {
+                addCredentialSecret(secrets, credentials);
+            }
+        }
+        ParametersAction paramsAction = run.getAction(ParametersAction.class);
+        if (paramsAction != null) {
+            for (ParameterValue p : paramsAction.getParameters()) {
+                if (p instanceof PasswordParameterValue) {
+                    addSecret(secrets, ((PasswordParameterValue) p).getValue(), MIN_MASKED_PARAMETER_LENGTH);
+                } else if (p instanceof CredentialsParameterValue) {
+                    // Can point at the triggering user's own credentials, which the job lookup above doesn't see.
+                    // The ${NAME} form resolves through the user recorded when the build was queued.
+                    try {
+                        addCredentialSecret(
+                                secrets,
+                                CredentialsProvider.findCredentialById(
+                                        "${" + p.getName() + "}", StandardCredentials.class, run));
+                    } catch (RuntimeException e) {
+                        LOGGER.log(Level.FINE, "Skipping credentials parameter " + p.getName(), e);
+                    }
+                }
+            }
+        }
+        // Longest first, so a secret that contains another is masked whole
+        secrets.sort(Comparator.comparingInt(String::length).reversed());
+        return secrets;
+    }
+
+    /**
+     * Use is recorded under the job's name at build time, so builds from before a job was renamed or moved don't match.
+     */
+    private static boolean usedBy(StandardCredentials credentials, Set<Run<?, ?>> runs) {
+        try {
+            Fingerprint fingerprint = CredentialsProvider.getFingerprintOf(credentials);
+            if (fingerprint == null) {
+                return false;
+            }
+            for (Run<?, ?> run : runs) {
+                if (fingerprint.getRangeSet(run.getParent()).includes(run.getNumber())) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException | RuntimeException e) {
+            // Masking it is safer than leaking it
+            LOGGER.log(Level.FINE, "Could not tell whether " + credentials.getId() + " was used", e);
+            return true;
+        }
+    }
+
+    private static void addCredentialSecret(List<String> secrets, StandardCredentials credentials) {
+        if (credentials == null) {
+            return;
+        }
+        try {
+            if (credentials instanceof StringCredentials) {
+                addSecret(secrets, ((StringCredentials) credentials).getSecret(), MIN_MASKED_SECRET_LENGTH);
+            } else if (credentials instanceof PasswordCredentials) {
+                addSecret(secrets, ((PasswordCredentials) credentials).getPassword(), MIN_MASKED_SECRET_LENGTH);
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Skipping credential " + credentials.getId() + " while masking test results", e);
+        }
+    }
+
+    private static void addSecret(List<String> secrets, Secret secret, int minLength) {
+        if (secret == null) {
+            return;
+        }
+        String plain = secret.getPlainText();
+        // A blank placeholder would mask every indent of the same width
+        if (plain.isBlank()) {
+            return;
+        }
+        if (plain.length() >= minLength) {
+            secrets.add(plain);
+        }
+        // Secrets read from files often end with a newline the test output doesn't have
+        String stripped = plain.strip();
+        if (!stripped.equals(plain) && stripped.length() >= minLength) {
+            secrets.add(stripped);
+        }
+    }
+
+    private static String maskSecrets(String text, List<String> secrets) {
+        if (text == null) {
+            return null;
+        }
+        for (String secret : secrets) {
+            text = text.replace(secret, "****");
+        }
+        return text;
     }
 
     /**
