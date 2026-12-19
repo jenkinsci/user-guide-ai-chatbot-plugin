@@ -66,11 +66,10 @@ Set the following vars:
 
 ### 7. Run the project
 
-Execute the following command: 
+From the project folder, execute the following command: 
 
 ```bash
-cd backend
-python run.py prod
+python backend/run.py prod
 ```
 
 ### 8. Load the Jenkins docs

@@ -12,7 +12,7 @@ mvn install
 mvn clean hpi:run
 ```
 
-2. In a **second terminal**, start the backend in Python:
+2. In a **second terminal**, start the backend in Python. `run.py install` builds the virtualenv with the Python you run it with, so use Python 3.12 to 3.14. If you use pyenv and don't have 3.14 installed, run `pyenv shell 3.12` (or 3.13) first, because `backend/.python-version` asks for 3.14.
 ```bash
 # Navigate to the backend folder and start the dev server
 cd backend

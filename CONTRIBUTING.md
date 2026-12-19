@@ -25,7 +25,7 @@ The [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/de
 |---|---|---|
 | Java | 21 or 25 | `java -version` |
 | Maven | 3.9+ | `mvn -v` |
-| Python | 3.12 to 3.14 (CI uses 3.14). `run.py install` builds the backend's virtualenv with it, and 3.15 isn't supported yet | `python --version` |
+| Python | 3.12 to 3.14 (CI tests 3.12 and 3.14). `run.py install` builds the backend's virtualenv with it, and 3.15 isn't supported yet | `python --version` |
 | Node.js | 22.x (22.13.0+) or 24.x (only for UI work) | `node -v` |
 | Docker | any recent, with Compose | `docker compose version` |
 
@@ -49,7 +49,7 @@ See [IDE configuration](https://www.jenkins.io/doc/developer/development-environ
 
 ### Backend
 
-Copy `backend/.env.example` to `backend/.env`, then set `JWT_SECRET_KEY` and the API keys for your LLM provider. Correct the example's quoting by setting `ALLOW_ORIGINS='["http://localhost:5173", "http://localhost:5172"]'` before starting the backend. After that:
+Copy `backend/.env.example` to `backend/.env`, then set `JWT_SECRET_KEY` and the API keys for your LLM provider. Correct the example's quoting by setting `ALLOW_ORIGINS='["http://localhost:5173", "http://localhost:5172"]'` before starting the backend. If you use pyenv and don't have 3.14 installed, run `pyenv shell 3.12` (or 3.13) first, because `backend/.python-version` asks for 3.14. After that:
 
 ```
 cd backend
