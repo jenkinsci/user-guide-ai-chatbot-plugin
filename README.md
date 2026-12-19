@@ -53,7 +53,7 @@ The setup in short:
 - Install the plugin from Manage Jenkins > Plugins > Available plugins (search for "AI Chatbot to Guide User Workflow").
 - Fork and clone the repository and copy `backend/.env.prod.example` to `backend/.env.prod`. Set `JENKINS_URL`, `JWT_SECRET_KEY` and the LLM settings. Replace the placeholder PostgreSQL and Qdrant secrets: keep the password in `POSTGRES_URL` consistent with `POSTGRES_PASSWORD`, and set `QDRANT_SECRET_KEY` and `QDRANT__SERVICE__API_KEY` to the same new secret.
 - For a minimal setup, set `ENABLE_RERANKING="False"` in `backend/.env.prod` unless you have configured a reachable reranker service.
-- Run `python run.py prod` from the `backend` folder. This starts the backend, PostgreSQL and Qdrant in Docker.
+- Run `python backend/run.py prod` from the project folder. This starts the backend, PostgreSQL and Qdrant in Docker.
 - In **Manage Jenkins > System > AI Chatbot Settings**, set the backend URL and choose a credential with the same value as `JWT_SECRET_KEY`.
 - Load the Jenkins docs with `docker exec fastapi_backend python -m data.manager --sources jenkins_docs`.
 - Restart Jenkins and the chat button shows up.
@@ -65,7 +65,7 @@ If you would like to contribute to the plugin, you can find the documentation he
 
 The Java plugin is in `src/`, the React UI in `frontend/` and the FastAPI backend, agent and data pipeline in `backend/`. End-to-end tests live in `e2e/`, and `docs/` is the source of the documentation site.
 
-To work you need JDK 21 or newer, Maven, Python 3.12 or newer and Docker. Node.js is needed for the frontend dev server, because Maven downloads its own copy for the build. The [Development Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/developing.html) shows how to start Jenkins and the backend locally, and the [Testing Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/testing.html) covers the test suites.
+To work you need JDK 21 or newer, Maven, Python 3.12 to 3.14 and Docker. Node.js is needed for the frontend dev server, because Maven downloads its own copy for the build. The [Development Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/developing.html) shows how to start Jenkins and the backend locally, and the [Testing Guide](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/developer-docs/testing.html) covers the test suites.
 
 ## Contributing
 
