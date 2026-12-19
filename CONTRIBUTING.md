@@ -25,7 +25,7 @@ The [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/de
 |---|---|---|
 | Java | 21 or 25 | `java -version` |
 | Maven | 3.9+ | `mvn -v` |
-| Python | 3.12 to 3.14 (CI uses 3.14) | `python --version` |
+| Python | 3.12 to 3.14 (CI uses 3.14). `run.py install` builds the backend's virtualenv with it, and 3.15 isn't supported yet | `python --version` |
 | Node.js | 22.x (22.13.0+) or 24.x (only for UI work) | `node -v` |
 | Docker | any recent, with Compose | `docker compose version` |
 
