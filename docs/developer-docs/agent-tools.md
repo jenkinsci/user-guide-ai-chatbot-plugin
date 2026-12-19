@@ -30,8 +30,9 @@ These tools are explicitly exposed to the Large Language Model (LLM) to perform 
 
 ### 5. Build Execution and Log Search
 - **Tool Name:** `get_build_details(log_search_query: str)`
-- **Objective:** Retrieve the execution metadata of the current build (status, timestamp, duration) and perform a targeted semantic search within its console logs.
+- **Objective:** Retrieve the execution metadata of the current build (status, timestamp, duration, test results) and perform a targeted semantic search within its console logs.
 - **Key Detail:** The LLM passes a specific `log_search_query` (e.g., "npm ERR!", "timeout") to extract relevant log chunks from the vector database using the internal `get_build_logs` helper.
+- **Failed Tests:** Up to 10 failed tests, each with its name, error, stack trace and `age` (how many builds in a row it has failed). Errors and stack traces share a 4000-character budget. Before they leave Jenkins, secrets from the credentials the build used, password parameters and credentials parameters are replaced with `****`.
 
 ### 6. Workspace Tree Discovery
 - **Tool Name:** `get_workspace_tree()`
