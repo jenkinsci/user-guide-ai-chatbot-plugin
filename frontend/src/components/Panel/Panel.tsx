@@ -37,6 +37,10 @@ export default function Panel({
     setIsListOpen(false);
   };
 
+  const handleChatDeleted = (chatId: number) => {
+    setActiveChatId((currentId) => (currentId === chatId ? null : currentId));
+  };
+
   return (
     <Drawer
       anchor="right"
@@ -79,6 +83,7 @@ export default function Panel({
           activeChatId={activeChatId}
           onSelectChat={handleSelectChat}
           onNewChat={handleNewChat}
+          onChatDeleted={handleChatDeleted}
         />
       </Box>
     </Drawer>
