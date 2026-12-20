@@ -458,7 +458,7 @@ public class ChatbotApiAction implements RootAction {
                 runs.add(test.getRun());
             }
         }
-        List<String> secrets = failed.isEmpty() ? List.of() : getSecretValues(run, runs);
+        List<String> secrets = failed.isEmpty() ? List.of() : getSecretValues(runs);
         for (TestResult test : failed) {
             JSONObject failedTest = new JSONObject();
             // Parameterized tests can carry their arguments in the name
@@ -491,7 +491,7 @@ public class ChatbotApiAction implements RootAction {
     /**
      * Secrets the build used. Test reports are not masked like the console log is.
      */
-    private List<String> getSecretValues(Run<?, ?> run, Set<Run<?, ?>> testRuns) {
+    private List<String> getSecretValues(Set<Run<?, ?>> testRuns) {
         List<String> secrets = new ArrayList<>();
         // Tests aggregated from other jobs could use credentials only those jobs can see.
         // Two credentials can share an id in different folders, so keep both.
@@ -501,12 +501,19 @@ public class ChatbotApiAction implements RootAction {
         }
         Set<StandardCredentials> credentialsList = Collections.newSetFromMap(new IdentityHashMap<>());
         for (Job<?, ?> job : jobs) {
-            // A provider that can't list or resolve its secrets right now must not drop the build context
-            try {
-                credentialsList.addAll(
-                        CredentialsProvider.lookupCredentialsInItem(StandardCredentials.class, job, ACL.SYSTEM2));
-            } catch (RuntimeException e) {
-                LOGGER.log(Level.FINE, "Could not list credentials of " + job.getFullName() + " while masking", e);
+            // Ask each provider on its own. lookupCredentialsInItem stops at the first provider that throws,
+            // which would leave every other provider's secrets unmasked.
+            for (CredentialsProvider provider : CredentialsProvider.all()) {
+                if (!provider.isEnabled(job) || !provider.isApplicable(StandardCredentials.class)) {
+                    continue;
+                }
+                try {
+                    credentialsList.addAll(
+                            provider.getCredentialsInItem(StandardCredentials.class, job, ACL.SYSTEM2, List.of()));
+                } catch (RuntimeException | NoClassDefFoundError e) {
+                    LOGGER.log(
+                            Level.FINE, "Could not list credentials of " + job.getFullName() + " from " + provider, e);
+                }
             }
         }
         // Reading a secret can call out to an external store, so only read the ones this run used.
@@ -518,6 +525,16 @@ public class ChatbotApiAction implements RootAction {
                 addCredentialSecret(secrets, credentials);
             }
         }
+        // Child builds of an aggregated report can have parameters of their own
+        for (Run<?, ?> testRun : testRuns) {
+            addParameterSecrets(secrets, testRun);
+        }
+        // Longest first, so a secret that contains another is masked whole
+        secrets.sort(Comparator.comparingInt(String::length).reversed());
+        return secrets;
+    }
+
+    private static void addParameterSecrets(List<String> secrets, Run<?, ?> run) {
         ParametersAction paramsAction = run.getAction(ParametersAction.class);
         if (paramsAction != null) {
             for (ParameterValue p : paramsAction.getParameters()) {
@@ -537,9 +554,6 @@ public class ChatbotApiAction implements RootAction {
                 }
             }
         }
-        // Longest first, so a secret that contains another is masked whole
-        secrets.sort(Comparator.comparingInt(String::length).reversed());
-        return secrets;
     }
 
     /**

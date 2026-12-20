@@ -278,16 +278,20 @@ class ChatbotApiActionTest {
         SystemCredentialsProvider.getInstance().getCredentials().add(token);
         FreeStyleProject child = junitProject(j, build -> {
             CredentialsProvider.track(build, token);
-            return failingCase("testCall", "sent child-secret-1");
+            return failingCase("testCall", "sent child-secret-1 with pin 7391");
         });
-        FreeStyleBuild childBuild = j.buildAndAssertStatus(Result.UNSTABLE, child);
+        child.addProperty(new ParametersDefinitionProperty(new PasswordParameterDefinition("PIN", "", "")));
+        FreeStyleBuild childBuild = j.assertBuildStatus(
+                Result.UNSTABLE,
+                child.scheduleBuild2(0, new ParametersAction(new PasswordParameterValue("PIN", "7391"))));
         // Like a matrix build, the parent only aggregates tests that ran in another build
         FreeStyleBuild parentBuild = j.buildAndAssertSuccess(j.createFreeStyleProject("parent"));
         parentBuild.addAction(new AggregatedResults(
                 childBuild.getAction(TestResultAction.class).getFailedTests()));
 
+        // The child's own password parameter is masked too
         assertEquals(
-                "sent ****",
+                "sent **** with pin ****",
                 testResults(j, parentBuild)
                         .getJSONArray("failedTests")
                         .getJSONObject(0)
@@ -331,14 +335,21 @@ class ChatbotApiActionTest {
 
     @Test
     void keepsTestResultsWhenCredentialsCannotBeListed(JenkinsRule j) throws Exception {
-        FreeStyleProject project = junitProject(j, build -> failingCase("testBroken", "some trace"));
+        StringCredentialsImpl token = new StringCredentialsImpl(
+                CredentialsScope.GLOBAL, "ok-token", "OK token", Secret.fromString("ok-secret-55"));
+        SystemCredentialsProvider.getInstance().getCredentials().add(token);
+        FreeStyleProject project = junitProject(j, build -> {
+            CredentialsProvider.track(build, token);
+            return failingCase("testBroken", "some trace with ok-secret-55");
+        });
         FreeStyleBuild build = j.buildAndAssertStatus(Result.UNSTABLE, project);
 
         JSONObject failedTest =
                 testResults(j, build).getJSONArray("failedTests").getJSONObject(0);
 
         assertEquals("AppTest.testBroken", failedTest.getString("name"));
-        assertEquals("some trace", failedTest.getString("stackTrace"));
+        // The broken provider doesn't stop the working one from being masked
+        assertEquals("some trace with ****", failedTest.getString("stackTrace"));
     }
 
     @TestExtension("keepsTestResultsWhenCredentialsCannotBeListed")
