@@ -4,11 +4,13 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.JWTVerifier;
+import com.cloudbees.plugins.credentials.Credentials;
 import com.cloudbees.plugins.credentials.CredentialsMatchers;
 import com.cloudbees.plugins.credentials.CredentialsParameterValue;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
 import com.cloudbees.plugins.credentials.common.PasswordCredentials;
 import com.cloudbees.plugins.credentials.common.StandardCredentials;
+import com.cloudbees.plugins.credentials.common.UsernameCredentials;
 import com.cloudbees.plugins.credentials.domains.URIRequirementBuilder;
 import hudson.Extension;
 import hudson.FilePath;
@@ -521,7 +523,15 @@ public class ChatbotApiAction implements RootAction {
         boolean tracked = Boolean.parseBoolean(
                 System.getProperty(CredentialsProvider.class.getSimpleName() + ".fingerprintEnabled", "true"));
         for (StandardCredentials credentials : credentialsList) {
-            if (!tracked || usedBy(credentials, testRuns)) {
+            boolean used = false;
+            for (Run<?, ?> testRun : testRuns) {
+                if (!tracked || usedBy(credentials, testRun)) {
+                    used = true;
+                    // Some credentials, like a GitHub App's, hand each build its own token
+                    addCredentialSecret(secrets, forRun(credentials, testRun));
+                }
+            }
+            if (used) {
                 addCredentialSecret(secrets, credentials);
             }
         }
@@ -529,9 +539,25 @@ public class ChatbotApiAction implements RootAction {
         for (Run<?, ?> testRun : testRuns) {
             addParameterSecrets(secrets, testRun);
         }
+        List<String> distinct = new ArrayList<>(new LinkedHashSet<>(secrets));
         // Longest first, so a secret that contains another is masked whole
-        secrets.sort(Comparator.comparingInt(String::length).reversed());
-        return secrets;
+        distinct.sort(Comparator.comparingInt(String::length).reversed());
+        return distinct;
+    }
+
+    /**
+     * The credentials as the build saw them, or null when they're the same.
+     */
+    private static StandardCredentials forRun(StandardCredentials credentials, Run<?, ?> run) {
+        try {
+            Credentials contextualized = credentials.forRun(run);
+            if (contextualized != credentials && contextualized instanceof StandardCredentials) {
+                return (StandardCredentials) contextualized;
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Could not get " + credentials.getId() + " for " + run, e);
+        }
+        return null;
     }
 
     private static void addParameterSecrets(List<String> secrets, Run<?, ?> run) {
@@ -559,18 +585,11 @@ public class ChatbotApiAction implements RootAction {
     /**
      * Use is recorded under the job's name at build time, so builds from before a job was renamed or moved don't match.
      */
-    private static boolean usedBy(StandardCredentials credentials, Set<Run<?, ?>> runs) {
+    private static boolean usedBy(StandardCredentials credentials, Run<?, ?> run) {
         try {
             Fingerprint fingerprint = CredentialsProvider.getFingerprintOf(credentials);
-            if (fingerprint == null) {
-                return false;
-            }
-            for (Run<?, ?> run : runs) {
-                if (fingerprint.getRangeSet(run.getParent()).includes(run.getNumber())) {
-                    return true;
-                }
-            }
-            return false;
+            return fingerprint != null
+                    && fingerprint.getRangeSet(run.getParent()).includes(run.getNumber());
         } catch (IOException | RuntimeException e) {
             // Masking it is safer than leaking it
             LOGGER.log(Level.FINE, "Could not tell whether " + credentials.getId() + " was used", e);
@@ -591,13 +610,26 @@ public class ChatbotApiAction implements RootAction {
         } catch (RuntimeException e) {
             LOGGER.log(Level.FINE, "Skipping credential " + credentials.getId() + " while masking test results", e);
         }
+        // Read on its own so a password store that's down doesn't leave the username unmasked
+        try {
+            if (credentials instanceof UsernameCredentials && ((UsernameCredentials) credentials).isUsernameSecret()) {
+                addSecret(secrets, ((UsernameCredentials) credentials).getUsername(), MIN_MASKED_SECRET_LENGTH);
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Skipping username of " + credentials.getId() + " while masking test results", e);
+        }
     }
 
     private static void addSecret(List<String> secrets, Secret secret, int minLength) {
-        if (secret == null) {
+        if (secret != null) {
+            addSecret(secrets, secret.getPlainText(), minLength);
+        }
+    }
+
+    private static void addSecret(List<String> secrets, String plain, int minLength) {
+        if (plain == null) {
             return;
         }
-        String plain = secret.getPlainText();
         // A blank placeholder would mask every indent of the same width
         if (plain.isBlank()) {
             return;
