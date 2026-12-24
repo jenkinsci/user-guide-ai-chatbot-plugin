@@ -6,7 +6,7 @@ This guide explains how to quickly set up the plugin to try it for the first tim
 
 Before you begin, ensure you have the following installed on your system:
 * **Git**
-* **Python**: 3.12+
+* **Python**: 3.12 or newer, only to run the launcher script. The backend runs in Docker on Python 3.14, so a newer Python on your machine works.
 * **Docker**
 
 ### 2. Install the plugin on the Jenkins instance
@@ -66,11 +66,10 @@ Set the following vars:
 
 ### 7. Run the project
 
-Execute the following command: 
+From the project folder, execute the following command: 
 
 ```bash
-cd backend
-python run.py prod
+python backend/run.py prod
 ```
 
 ### 8. Load the Jenkins docs
