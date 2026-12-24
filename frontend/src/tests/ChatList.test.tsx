@@ -29,6 +29,7 @@ function page(items: ReturnType<typeof rawChat>[]) {
 }
 
 const onNewChat = vi.fn();
+const onChatDeleted = vi.fn();
 
 function ListWithState({ open = true }: { open?: boolean }) {
   const [chats, setChats] = useState<ChatEntity[]>([]);
@@ -38,6 +39,7 @@ function ListWithState({ open = true }: { open?: boolean }) {
       activeChatId={2}
       onSelectChat={vi.fn()}
       onNewChat={onNewChat}
+      onChatDeleted={onChatDeleted}
       chats={chats}
       setChats={setChats}
     />
@@ -256,6 +258,7 @@ describe("ChatList", () => {
         path: "chats/1",
       });
       expect(screen.queryByText("Build failing")).toBeNull();
+      expect(onChatDeleted).toHaveBeenCalledWith(1);
     });
 
     test("restores the chat when the delete fails", async () => {
@@ -264,6 +267,7 @@ describe("ChatList", () => {
       await deleteFirstChat();
 
       expect(screen.getByText("Build failing")).toBeDefined();
+      expect(onChatDeleted).not.toHaveBeenCalled();
       expect(
         screen.getByText("Unable to delete the chat. It has been restored."),
       ).toBeDefined();
