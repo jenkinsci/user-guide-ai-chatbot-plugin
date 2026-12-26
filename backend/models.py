@@ -108,6 +108,8 @@ class QAPairEntity(Base):
     )
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)
+    # False for turns sent before agent runs were tagged with their qa_pair_id
+    runs_tagged = Column(Boolean, nullable=False, server_default="false")
 
     # Relationship: M QAPairs -> 1 Chat
     chat = relationship("ChatEntity", back_populates="qa_pairs")
