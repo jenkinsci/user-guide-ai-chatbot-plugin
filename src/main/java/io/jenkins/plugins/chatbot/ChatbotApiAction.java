@@ -4,8 +4,13 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.auth0.jwt.exceptions.JWTVerificationException;
 import com.auth0.jwt.interfaces.JWTVerifier;
+import com.cloudbees.plugins.credentials.Credentials;
 import com.cloudbees.plugins.credentials.CredentialsMatchers;
+import com.cloudbees.plugins.credentials.CredentialsParameterValue;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
+import com.cloudbees.plugins.credentials.common.PasswordCredentials;
+import com.cloudbees.plugins.credentials.common.StandardCredentials;
+import com.cloudbees.plugins.credentials.common.UsernameCredentials;
 import com.cloudbees.plugins.credentials.domains.URIRequirementBuilder;
 import hudson.Extension;
 import hudson.FilePath;
@@ -13,6 +18,7 @@ import hudson.model.AbstractBuild;
 import hudson.model.AbstractProject;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
+import hudson.model.Fingerprint;
 import hudson.model.Item;
 import hudson.model.Job;
 import hudson.model.Node;
@@ -25,15 +31,26 @@ import hudson.model.Run;
 import hudson.scm.ChangeLogSet;
 import hudson.scm.ChangeLogSet.Entry;
 import hudson.security.ACL;
+import hudson.tasks.junit.CaseResult;
 import hudson.tasks.test.AbstractTestResultAction;
+import hudson.tasks.test.TestResult;
+import hudson.util.Secret;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 import jenkins.model.Jenkins;
 import jenkins.scm.RunWithSCM;
 import net.sf.json.JSONArray;
@@ -51,7 +68,15 @@ import org.kohsuke.stapler.StaplerResponse2;
 @Extension
 public class ChatbotApiAction implements RootAction {
 
+    private static final Logger LOGGER = Logger.getLogger(ChatbotApiAction.class.getName());
     private static final String BASE_URL = "chatbot-api";
+    private static final int MAX_FAILED_TESTS = 10;
+    private static final int MAX_FAILED_TEST_DETAILS = 4000;
+    private static final int MAX_FAILED_TEST_NAME = 300;
+    // Shorter secrets would mask common words like "test" all over a stack trace
+    private static final int MIN_MASKED_SECRET_LENGTH = 6;
+    // Password parameters belong to this run, so they get a lower floor
+    private static final int MIN_MASKED_PARAMETER_LENGTH = 3;
 
     public String getIconFileName() {
         return null;
@@ -315,7 +340,7 @@ public class ChatbotApiAction implements RootAction {
     /**
      * Level 3: Appends specific execution logs, metrics, and metadata.
      */
-    private void addBuildContext(JSONObject rootNode, Run<?, ?> run) throws Exception {
+    void addBuildContext(JSONObject rootNode, Run<?, ?> run) throws Exception {
         JSONObject buildDetails = new JSONObject();
         buildDetails.put("number", run.getNumber());
 
@@ -355,11 +380,7 @@ public class ChatbotApiAction implements RootAction {
         AbstractTestResultAction<?> testAction = run.getAction(AbstractTestResultAction.class);
 
         if (testAction != null) {
-            JSONObject tests = new JSONObject();
-            tests.put("total", testAction.getTotalCount());
-            tests.put("failed", testAction.getFailCount());
-            tests.put("skipped", testAction.getSkipCount());
-            buildDetails.put("testResults", tests);
+            buildDetails.put("testResults", getTestResults(testAction, run));
         }
 
         // 4. Execution Node (For classic projects, identifies where it ran)
@@ -417,6 +438,220 @@ public class ChatbotApiAction implements RootAction {
 
         rootNode.put("buildDetails", buildDetails);
         // System.out.println(buildDetails);
+    }
+
+    private JSONObject getTestResults(AbstractTestResultAction<?> testAction, Run<?, ?> run) {
+        JSONObject tests = new JSONObject();
+        tests.put("total", testAction.getTotalCount());
+        tests.put("failed", testAction.getFailCount());
+        tests.put("skipped", testAction.getSkipCount());
+
+        // Errors and traces share one budget so a long list can't crowd the question out of the agent's history
+        int detailsLeft = MAX_FAILED_TEST_DETAILS;
+        JSONArray failedTests = new JSONArray();
+        // getFailedTests loads the whole report from disk, so don't call it when nothing failed
+        List<? extends TestResult> failed = testAction.getFailCount() > 0 ? testAction.getFailedTests() : List.of();
+        failed = failed.subList(0, Math.min(failed.size(), MAX_FAILED_TESTS));
+        // Aggregated reports, like a matrix build's, hold tests that ran and bound credentials in other builds
+        Set<Run<?, ?>> runs = new LinkedHashSet<>();
+        runs.add(run);
+        for (TestResult test : failed) {
+            if (test.getRun() != null) {
+                runs.add(test.getRun());
+            }
+        }
+        List<String> secrets = failed.isEmpty() ? List.of() : getSecretValues(runs);
+        for (TestResult test : failed) {
+            JSONObject failedTest = new JSONObject();
+            // Parameterized tests can carry their arguments in the name
+            failedTest.put(
+                    "name", limitStringSize(maskSecrets(test.getFullName(), secrets), MAX_FAILED_TEST_NAME, false));
+            // Builds in a row this test has failed, counting this one
+            if (test instanceof CaseResult) {
+                failedTest.put("age", ((CaseResult) test).getAge());
+            }
+            if (test.getErrorDetails() != null && detailsLeft > 0) {
+                String errorDetails = limitStringSize(
+                        maskSecrets(test.getErrorDetails(), secrets), Math.min(500, detailsLeft), false);
+                failedTest.put("errorDetails", errorDetails);
+                detailsLeft -= errorDetails.length();
+            }
+            if (test.getErrorStackTrace() != null && detailsLeft > 0) {
+                String stackTrace = limitStringSize(
+                        maskSecrets(test.getErrorStackTrace(), secrets), Math.min(1500, detailsLeft), false);
+                failedTest.put("stackTrace", stackTrace);
+                detailsLeft -= stackTrace.length();
+            }
+            failedTests.add(failedTest);
+        }
+        if (!failedTests.isEmpty()) {
+            tests.put("failedTests", failedTests);
+        }
+        return tests;
+    }
+
+    /**
+     * Secrets the build used. Test reports are not masked like the console log is.
+     */
+    private List<String> getSecretValues(Set<Run<?, ?>> testRuns) {
+        List<String> secrets = new ArrayList<>();
+        // Tests aggregated from other jobs could use credentials only those jobs can see.
+        // Two credentials can share an id in different folders, so keep both.
+        Set<Job<?, ?>> jobs = new LinkedHashSet<>();
+        for (Run<?, ?> testRun : testRuns) {
+            jobs.add(testRun.getParent());
+        }
+        Set<StandardCredentials> credentialsList = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Job<?, ?> job : jobs) {
+            // Ask each provider on its own. lookupCredentialsInItem stops at the first provider that throws,
+            // which would leave every other provider's secrets unmasked.
+            for (CredentialsProvider provider : CredentialsProvider.all()) {
+                if (!provider.isEnabled(job) || !provider.isApplicable(StandardCredentials.class)) {
+                    continue;
+                }
+                try {
+                    credentialsList.addAll(
+                            provider.getCredentialsInItem(StandardCredentials.class, job, ACL.SYSTEM2, List.of()));
+                } catch (RuntimeException | NoClassDefFoundError e) {
+                    LOGGER.log(
+                            Level.FINE, "Could not list credentials of " + job.getFullName() + " from " + provider, e);
+                }
+            }
+        }
+        // Reading a secret can call out to an external store, so only read the ones this run used.
+        // Jenkins records that use unless credential tracking is turned off.
+        boolean tracked = Boolean.parseBoolean(
+                System.getProperty(CredentialsProvider.class.getSimpleName() + ".fingerprintEnabled", "true"));
+        for (StandardCredentials credentials : credentialsList) {
+            boolean used = false;
+            for (Run<?, ?> testRun : testRuns) {
+                if (!tracked || usedBy(credentials, testRun)) {
+                    used = true;
+                    // Some credentials, like a GitHub App's, hand each build its own token
+                    addCredentialSecret(secrets, forRun(credentials, testRun));
+                }
+            }
+            if (used) {
+                addCredentialSecret(secrets, credentials);
+            }
+        }
+        // Child builds of an aggregated report can have parameters of their own
+        for (Run<?, ?> testRun : testRuns) {
+            addParameterSecrets(secrets, testRun);
+        }
+        List<String> distinct = new ArrayList<>(new LinkedHashSet<>(secrets));
+        // Longest first, so a secret that contains another is masked whole
+        distinct.sort(Comparator.comparingInt(String::length).reversed());
+        return distinct;
+    }
+
+    /**
+     * The credentials as the build saw them, or null when they're the same.
+     */
+    private static StandardCredentials forRun(StandardCredentials credentials, Run<?, ?> run) {
+        try {
+            Credentials contextualized = credentials.forRun(run);
+            if (contextualized != credentials && contextualized instanceof StandardCredentials) {
+                return (StandardCredentials) contextualized;
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Could not get " + credentials.getId() + " for " + run, e);
+        }
+        return null;
+    }
+
+    private static void addParameterSecrets(List<String> secrets, Run<?, ?> run) {
+        ParametersAction paramsAction = run.getAction(ParametersAction.class);
+        if (paramsAction != null) {
+            for (ParameterValue p : paramsAction.getParameters()) {
+                if (p instanceof PasswordParameterValue) {
+                    addSecret(secrets, ((PasswordParameterValue) p).getValue(), MIN_MASKED_PARAMETER_LENGTH);
+                } else if (p instanceof CredentialsParameterValue) {
+                    // Can point at the triggering user's own credentials, which the job lookup above doesn't see.
+                    // The ${NAME} form resolves through the user recorded when the build was queued.
+                    try {
+                        addCredentialSecret(
+                                secrets,
+                                CredentialsProvider.findCredentialById(
+                                        "${" + p.getName() + "}", StandardCredentials.class, run));
+                    } catch (RuntimeException e) {
+                        LOGGER.log(Level.FINE, "Skipping credentials parameter " + p.getName(), e);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Use is recorded under the job's name at build time, so builds from before a job was renamed or moved don't match.
+     */
+    private static boolean usedBy(StandardCredentials credentials, Run<?, ?> run) {
+        try {
+            Fingerprint fingerprint = CredentialsProvider.getFingerprintOf(credentials);
+            return fingerprint != null
+                    && fingerprint.getRangeSet(run.getParent()).includes(run.getNumber());
+        } catch (IOException | RuntimeException e) {
+            // Masking it is safer than leaking it
+            LOGGER.log(Level.FINE, "Could not tell whether " + credentials.getId() + " was used", e);
+            return true;
+        }
+    }
+
+    private static void addCredentialSecret(List<String> secrets, StandardCredentials credentials) {
+        if (credentials == null) {
+            return;
+        }
+        try {
+            if (credentials instanceof StringCredentials) {
+                addSecret(secrets, ((StringCredentials) credentials).getSecret(), MIN_MASKED_SECRET_LENGTH);
+            } else if (credentials instanceof PasswordCredentials) {
+                addSecret(secrets, ((PasswordCredentials) credentials).getPassword(), MIN_MASKED_SECRET_LENGTH);
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Skipping credential " + credentials.getId() + " while masking test results", e);
+        }
+        // Read on its own so a password store that's down doesn't leave the username unmasked
+        try {
+            if (credentials instanceof UsernameCredentials && ((UsernameCredentials) credentials).isUsernameSecret()) {
+                addSecret(secrets, ((UsernameCredentials) credentials).getUsername(), MIN_MASKED_SECRET_LENGTH);
+            }
+        } catch (RuntimeException e) {
+            LOGGER.log(Level.FINE, "Skipping username of " + credentials.getId() + " while masking test results", e);
+        }
+    }
+
+    private static void addSecret(List<String> secrets, Secret secret, int minLength) {
+        if (secret != null) {
+            addSecret(secrets, secret.getPlainText(), minLength);
+        }
+    }
+
+    private static void addSecret(List<String> secrets, String plain, int minLength) {
+        if (plain == null) {
+            return;
+        }
+        // A blank placeholder would mask every indent of the same width
+        if (plain.isBlank()) {
+            return;
+        }
+        if (plain.length() >= minLength) {
+            secrets.add(plain);
+        }
+        // Secrets read from files often end with a newline the test output doesn't have
+        String stripped = plain.strip();
+        if (!stripped.equals(plain) && stripped.length() >= minLength) {
+            secrets.add(stripped);
+        }
+    }
+
+    private static String maskSecrets(String text, List<String> secrets) {
+        if (text == null) {
+            return null;
+        }
+        for (String secret : secrets) {
+            text = text.replace(secret, "****");
+        }
+        return text;
     }
 
     /**

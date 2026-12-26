@@ -230,6 +230,40 @@ ANSWER_RELEVANCY_TEST_CASES = [
     },
 ]
 
+# Failed tests, one new and one already failing before this build
+FAILED_TESTS_CASE = {
+    "question": "Why is my build unstable and which test broke it?",
+    "dummy_context": {
+        "get_build_details": json.dumps(
+            {
+                "build_details": {
+                    "number": 57,
+                    "result": "UNSTABLE",
+                    "test_results": {
+                        "total": 40,
+                        "failed": 2,
+                        "skipped": 0,
+                        "failed_tests": [
+                            {
+                                "name": "com.example.CalculatorTest.testDivideByZero",
+                                "error_details": "expected ArithmeticException but got Infinity",
+                                "stack_trace": "java.lang.AssertionError: expected ArithmeticException but got Infinity\n\tat com.example.CalculatorTest.testDivideByZero(CalculatorTest.java:42)",
+                                "age": 1,
+                            },
+                            {
+                                "name": "com.example.ClockTest.testTimezone",
+                                "error_details": "expected:<10> but was:<11>",
+                                "age": 6,
+                            },
+                        ],
+                    },
+                },
+                "build_logs": "[Pipeline] junit\nRecording test results\nMarking build as UNSTABLE\nFinished: UNSTABLE",
+            }
+        )
+    },
+}
+
 FAITHFULNESS_TEST_CASES = [
     # ==========================================
     # DIRECT EXTRACTION (The agent must strictly use provided facts)
@@ -403,6 +437,7 @@ FAITHFULNESS_TEST_CASES = [
             "get_general_jenkins_context": json.dumps({"system_message": None})
         },
     },
+    FAILED_TESTS_CASE,
 ]
 
 CONTEXT_RECALL_TEST_CASES = [

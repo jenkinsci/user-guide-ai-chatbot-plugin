@@ -28,7 +28,7 @@ private JSONObject getCurrentContext(StaplerRequest2 request)
     *   If valid, calls `addJobContext(rootNode, targetJob)` to append job-specific metadata (e.g., job type, health score, upstream/downstream dependencies, and configuration XML).
 4.  **Level 3: Build Context**:
     *   If a specific build number is successfully parsed from the URL, it retrieves the corresponding `Run` object.
-    *   Calls `addBuildContext(rootNode, targetRun)` to append execution-specific details (e.g., status, duration, test results, parameters, execution node, SCM changes, and console log tails).
+    *   Calls `addBuildContext(rootNode, targetRun)` to append execution-specific details (e.g., status, duration, test results with up to 10 failed tests, parameters, execution node, SCM changes, and console log tails).
 5.  **Error Handling**:
     *   If any parsing or retrieval step fails, it catches the exception and appends a `contextParsingError` field to the root JSON object, ensuring the context generation does not crash the proxy request.
 
@@ -77,12 +77,25 @@ Depending on how deep the user is navigating, the resulting payload will look si
   },
   "buildDetails": {
     "number": 2,
-    "result": "SUCCESS",
+    "result": "UNSTABLE",
     "duration": 2074,
     "timestamp": 1785667366331,
     "causes": [
       "Started by user anonymous"
     ],
+    "testResults": {
+      "total": 40,
+      "failed": 1,
+      "skipped": 0,
+      "failedTests": [
+        {
+          "name": "com.example.AppTest.testLogin",
+          "age": 1,
+          "errorDetails": "expected:<200> but was:<401>",
+          "stackTrace": "java.lang.AssertionError: expected:<200> but was:<401>\n\tat com.example.AppTest.testLogin(AppTest.java:42)"
+        }
+      ]
+    },
     "consoleLogTail": "Started by user unknown or anonymous\n[Pipeline] Start of Pipeline\n[Pipeline] node\nRunning on Jenkins in...more",
     "previousBuild": {
       "number": 1,

@@ -24,10 +24,18 @@ class CommitInfo(BaseModel):
     message: Optional[str] = None
 
 
+class FailedTest(BaseModel):
+    name: Optional[str] = None
+    error_details: Optional[str] = Field(default=None, alias="errorDetails")
+    stack_trace: Optional[str] = Field(default=None, alias="stackTrace")
+    age: Optional[int] = None
+
+
 class TestResults(BaseModel):
     total: Optional[int] = None
     failed: Optional[int] = None
     skipped: Optional[int] = None
+    failed_tests: Optional[List[FailedTest]] = Field(default=None, alias="failedTests")
 
 
 class BuildDetails(BaseModel):
