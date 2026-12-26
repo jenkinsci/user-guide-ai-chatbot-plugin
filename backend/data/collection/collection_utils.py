@@ -15,9 +15,12 @@ def sleep(seconds: float):
     time.sleep(seconds)
 
 
-def retry_until_success(sleep_time: float = 1.0, max_attempts: int = 3) -> Callable:
+def retry_until_success(
+    sleep_time: float = 1.0, max_attempts: int = 3, reraise: bool = False
+) -> Callable:
     """
     Decorator that retries a function execution until no exceptions are raised or the max_attempts limit is exceeded.
+    When reraise is True, the final exception is propagated instead of returning None.
     """
 
     def decorator(func: Callable) -> Callable:
@@ -33,6 +36,8 @@ def retry_until_success(sleep_time: float = 1.0, max_attempts: int = 3) -> Calla
                 except Exception as error:
                     # Catch any exception, log it, wait, and try again
                     print(f"[!] Attempt [{attempt}/{max_attempts}] failed: {error}")
+                    if reraise and attempt >= max_attempts:
+                        raise
                     print(f"[*] Retrying in {sleep_time} seconds...\n")
 
                     sleep(sleep_time)
