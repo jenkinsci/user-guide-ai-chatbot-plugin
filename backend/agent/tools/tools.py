@@ -352,7 +352,12 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
                 ]
                 if reranked_documents:
                     ordered_documents = reranked_documents
+                else:
+                    print(
+                        "Reranker returned no usable results, keeping retriever order"
+                    )
             except Exception as e:
+                print(f"Reranking failed, keeping retriever order: {e}")
                 ordered_documents = documents
 
         output = "These documents might be useful to answer user question:\n"

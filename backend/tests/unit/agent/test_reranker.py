@@ -306,13 +306,19 @@ def vectordb_tool_setup(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_fetch_from_vectordb_fallback_behavior(monkeypatch, vectordb_tool_setup):
+async def test_fetch_from_vectordb_fallback_behavior(
+    monkeypatch, capsys, vectordb_tool_setup
+):
     tools_module, vectordb_tool = vectordb_tool_setup
 
     # Empty reranked output falls back to original order instead of dropping documents
     monkeypatch.setattr(tools_module, "get_reranked_documents", lambda q, d: [])
     empty_fallback = await vectordb_tool.ainvoke({"query": "agent"})
     assert empty_fallback.index("chunk 0") < empty_fallback.index("chunk 1")
+    assert (
+        "Reranker returned no usable results, keeping retriever order"
+        in capsys.readouterr().out
+    )
 
     # Exception falls back to original order
     monkeypatch.setattr(
@@ -322,6 +328,7 @@ async def test_fetch_from_vectordb_fallback_behavior(monkeypatch, vectordb_tool_
     )
     error_fallback = await vectordb_tool.ainvoke({"query": "agent"})
     assert error_fallback.index("chunk 0") < error_fallback.index("chunk 1")
+    assert "Reranking failed, keeping retriever order: down" in capsys.readouterr().out
 
     # Non-empty reranked output reorders documents
     monkeypatch.setattr(
