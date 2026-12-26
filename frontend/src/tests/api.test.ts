@@ -57,7 +57,7 @@ describe("proxyApiCall", () => {
       JSON.stringify({ title: "Hello, Jenkins!" }),
     );
   });
-  test("dosen't send body without payLoad", async () => {
+  test("doesn't send a body without a payload", async () => {
     fixRoot('data-api-url = "/jenkins/chatbot/"');
     const mockFetch = stubFetch({ ok: true });
     await proxyApiCall({ method: "GET", path: "chats" });
