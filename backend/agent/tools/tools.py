@@ -344,9 +344,11 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
         ordered_documents = documents
         if ENABLE_RERANKING and documents:
             try:
+                reranked_results = await asyncio.to_thread(
+                    get_reranked_documents, user_query, documents
+                )
                 reranked_documents: list[Document] = [
-                    data["document"]
-                    for data in get_reranked_documents(user_query, documents)
+                    data["document"] for data in reranked_results
                 ]
                 if reranked_documents:
                     ordered_documents = reranked_documents

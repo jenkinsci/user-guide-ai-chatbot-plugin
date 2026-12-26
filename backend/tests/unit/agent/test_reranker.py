@@ -1,3 +1,5 @@
+import asyncio
+import threading
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -254,8 +256,8 @@ def test_ignores_invalid_indices_and_handles_none_or_bad_scores(
     ]
 
 
-@pytest.mark.asyncio
-async def test_fetch_from_vectordb_fallback_behavior(monkeypatch):
+@pytest.fixture
+def vectordb_tool_setup(monkeypatch):
     monkeypatch.setenv("EMBEDDING_SIZE", "384")
     monkeypatch.setenv("POSTGRES_URL", "postgresql+asyncpg://localhost/test")
     with (
@@ -300,6 +302,12 @@ async def test_fetch_from_vectordb_fallback_behavior(monkeypatch):
     vectordb_tool = tools_module.get_tool_list(
         chat_id=1, context={}, user_query="how to configure agent"
     )[0]
+    return tools_module, vectordb_tool
+
+
+@pytest.mark.asyncio
+async def test_fetch_from_vectordb_fallback_behavior(monkeypatch, vectordb_tool_setup):
+    tools_module, vectordb_tool = vectordb_tool_setup
 
     # Empty reranked output falls back to original order instead of dropping documents
     monkeypatch.setattr(tools_module, "get_reranked_documents", lambda q, d: [])
@@ -336,3 +344,44 @@ async def test_fetch_from_vectordb_fallback_behavior(monkeypatch):
         == "These documents might be useful to answer user question:\n"
     )
     rerank_spy.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_fetch_from_vectordb_runs_reranker_off_event_loop(
+    monkeypatch, vectordb_tool_setup
+):
+    tools_module, vectordb_tool = vectordb_tool_setup
+
+    loop_thread_id = threading.get_ident()
+    worker_thread_ids: list[int] = []
+    reranker_started = threading.Event()
+    allow_reranker_finish = threading.Event()
+
+    def blocking_rerank(query, documents):
+        worker_thread_ids.append(threading.get_ident())
+        reranker_started.set()
+        assert allow_reranker_finish.wait(timeout=2)
+        return [
+            {"index": 1, "score": 0.9, "document": documents[1]},
+            {"index": 0, "score": 0.1, "document": documents[0]},
+        ]
+
+    monkeypatch.setattr(tools_module, "get_reranked_documents", blocking_rerank)
+
+    ticker_ran = False
+    tool_task = asyncio.create_task(vectordb_tool.ainvoke({"query": "agent"}))
+
+    async def concurrent_ticker():
+        nonlocal ticker_ran
+        while not reranker_started.is_set() and not tool_task.done():
+            await asyncio.sleep(0.001)
+        if reranker_started.is_set():
+            ticker_ran = True
+            allow_reranker_finish.set()
+
+    result, _ = await asyncio.gather(tool_task, concurrent_ticker())
+
+    assert ticker_ran is True
+    assert len(worker_thread_ids) == 1
+    assert worker_thread_ids[0] != loop_thread_id
+    assert result.index("chunk 1") < result.index("chunk 0")
