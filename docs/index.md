@@ -20,6 +20,13 @@ The user guides are intended for those who simply want to configure the plugin f
 
 The developer documentation is intended for developers who want to contribute to the plugin or simply understand its inner workings.
 
+## Where to start
+
+- To try the plugin, follow [Quick Installation](user-guide/quick-installation.md).
+- To change the models, databases or tracing, see [Configuration](user-guide/configuration.md).
+- To work on the code, read the [Development Guide](developer-docs/developing.md).
+- The source code is on [GitHub](https://github.com/jenkinsci/user-guide-ai-chatbot-plugin).
+
 ```{toctree}
 :maxdepth: 2
 :caption: Content:

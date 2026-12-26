@@ -30,4 +30,9 @@ exclude_patterns = ['_build', 'Thumbs.db', '.DS_Store', 'requirements.txt']
 html_theme = 'furo'
 html_static_path = ['_static']
 html_logo = "_static/images/jenkins-logo.png"
+html_theme_options = {
+    "source_repository": "https://github.com/jenkinsci/user-guide-ai-chatbot-plugin/",
+    "source_branch": "main",
+    "source_directory": "docs/",
+}
 
