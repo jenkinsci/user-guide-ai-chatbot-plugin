@@ -342,12 +342,14 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
 
         # Rerank results
         ordered_documents = documents
-        if ENABLE_RERANKING:
+        if ENABLE_RERANKING and documents:
             try:
-                ordered_documents: list[Document] = [
+                reranked_documents: list[Document] = [
                     data["document"]
                     for data in get_reranked_documents(user_query, documents)
                 ]
+                if reranked_documents:
+                    ordered_documents = reranked_documents
             except Exception as e:
                 ordered_documents = documents
 

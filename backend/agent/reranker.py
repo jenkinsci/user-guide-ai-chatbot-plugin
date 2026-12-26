@@ -38,11 +38,15 @@ def get_reranked_documents(
     else:
         raise ValueError(f"Unsupported provider format: {RERANKER_PROVIDER}")
 
+    if not documents_list:
+        return []
+
     try:
         api_response = requests.post(
-            url=f"{RERANKER_BASE_URL}rerank",
+            url=f"{RERANKER_BASE_URL.rstrip('/')}/rerank",
             headers=request_headers,
             json=request_payload,
+            timeout=30,
         )
         api_response.raise_for_status()
         parsed_response = api_response.json()
@@ -51,34 +55,44 @@ def get_reranked_documents(
 
     standardized_results: List[Dict[str, Any]] = []
 
-    if RERANKER_PROVIDER in ["infinity", "cohere", "jina", "voyage"]:
-        raw_results = parsed_response.get("results", [])
-        for item in raw_results:
-            doc_index = item.get("index")
-            doc_score = item.get("relevance_score", 0.0)
+    if RERANKER_PROVIDER == "tei":
+        raw_results = parsed_response if isinstance(parsed_response, list) else []
+        score_key = "score"
+    else:
+        results_key = "data" if RERANKER_PROVIDER == "voyage" else "results"
+        raw_results = (
+            parsed_response.get(results_key, [])
+            if isinstance(parsed_response, dict)
+            else []
+        )
+        if not isinstance(raw_results, list):
+            raw_results = []
+        score_key = "relevance_score"
 
-            if doc_index is not None and doc_index < len(documents_list):
-                standardized_results.append(
-                    {
-                        "index": doc_index,
-                        "score": doc_score,
-                        "document": documents_list[doc_index],
-                    }
-                )
+    for item in raw_results:
+        if not isinstance(item, dict):
+            continue
 
-    elif RERANKER_PROVIDER == "tei":
-        for item in parsed_response:
-            doc_index = item.get("index")
-            doc_score = item.get("score", 0.0)
+        doc_index = item.get("index")
+        doc_score = item.get(score_key)
+        if doc_score is None:
+            doc_score = 0.0
 
-            if doc_index is not None and doc_index < len(documents_list):
-                standardized_results.append(
-                    {
-                        "index": doc_index,
-                        "score": doc_score,
-                        "document": documents_list[doc_index],
-                    }
-                )
+        if (
+            isinstance(doc_index, int)
+            and not isinstance(doc_index, bool)
+            and 0 <= doc_index < len(documents_list)
+            and isinstance(doc_score, (int, float))
+            and not isinstance(doc_score, bool)
+            and doc_score == doc_score
+        ):
+            standardized_results.append(
+                {
+                    "index": doc_index,
+                    "score": doc_score,
+                    "document": documents_list[doc_index],
+                }
+            )
 
     standardized_results.sort(key=lambda x: x["score"], reverse=True)
 
