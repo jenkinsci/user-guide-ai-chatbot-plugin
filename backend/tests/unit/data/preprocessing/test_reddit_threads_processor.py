@@ -96,3 +96,37 @@ def test_process_threads_on_mock_collector_output_keeps_nested_answers_and_comme
         ("t3_xqlayx", "t1_iq9z6mr", 4),
         ("t3_143ltcv", "t1_jnd54gh", 4),
     ]
+
+
+def test_process_threads_guards_cyclic_unknown_or_missing_id_comments():
+    unknown_node = _make_comment(
+        "unknown",
+        points=10,
+        content="Unknown parent node that forms a cycle.",
+    )
+    missing_id_node = {
+        "points": 12,
+        "content": "Comment missing id field completely.",
+        "create_date": "2026-01-01T00:00:00+00:00",
+        "replies": [unknown_node],
+    }
+    valid_child = _make_comment(
+        "t1_ok",
+        points=5,
+        content="Valid reply reached before cycle stops recursion cleanly.",
+    )
+    unknown_node["replies"] = [missing_id_node, valid_child]
+
+    threads = [
+        {
+            "id": "t3_300",
+            "title": "Cyclic comments",
+            "content": "Question",
+            "points": 1,
+            "comments": [unknown_node],
+        }
+    ]
+
+    processed = process_threads(threads)
+
+    assert [(c["reply_id"], c["upvotes"]) for c in processed] == [("t1_ok", 5)]

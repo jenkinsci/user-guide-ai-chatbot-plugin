@@ -132,3 +132,30 @@ def test_process_topics_preserves_expected_results_on_mock_collector_output():
         (36799, 55389, True),
         (37029, 55651, False),
     ]
+
+
+def test_process_topics_handles_cyclic_replies_and_missing_post_ids():
+    op = _make_post(1, "Starter question")
+    post_a = _make_post(2, "First helpful reply", hearts=2)
+    post_b = _make_post(3, "Second helpful reply", hearts=3)
+    no_id_wrapper = {
+        "content": "missing id",
+        "reactions": [{"id": "heart", "count": 5}],
+        "replies": [],
+    }
+    post_a["replies"] = [post_b, no_id_wrapper]
+    post_b["replies"] = [post_a, op]
+    op["replies"] = [post_a]
+
+    topics = [
+        {
+            "topic_id": 50,
+            "title": "Cyclic topic",
+            "solutions": [],
+            "posts": [op, post_a],
+        }
+    ]
+
+    processed = process_topics(topics)
+
+    assert [item["answer_id"] for item in processed] == [2, 3]

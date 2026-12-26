@@ -22,6 +22,8 @@ def retry_until_success(
     Decorator that retries a function execution until no exceptions are raised or the max_attempts limit is exceeded.
     When reraise is True, the final exception is propagated instead of returning None.
     """
+    if max_attempts < 1:
+        raise ValueError("max_attempts must be at least 1")
 
     def decorator(func: Callable) -> Callable:
         @wraps(func)

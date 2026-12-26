@@ -3,9 +3,19 @@ from pathlib import Path
 import os
 
 
-def _iter_comments(comments: list[dict], seen_ids: set[str]):
-    """Yield comments across the entire reply tree without revisiting IDs."""
+def _iter_comments(
+    comments: list[dict], seen_ids: set[str], visited_nodes: set[int] | None = None
+):
+    """Yield comments across the entire reply tree without revisiting nodes or IDs."""
+    if visited_nodes is None:
+        visited_nodes = set()
+
     for comment in comments:
+        node_key = id(comment)
+        if node_key in visited_nodes:
+            continue
+        visited_nodes.add(node_key)
+
         comment_id = comment.get("id")
         if comment_id and comment_id != "unknown":
             if comment_id in seen_ids:
@@ -14,7 +24,7 @@ def _iter_comments(comments: list[dict], seen_ids: set[str]):
         yield comment
         replies = comment.get("replies") or []
         if replies:
-            yield from _iter_comments(replies, seen_ids)
+            yield from _iter_comments(replies, seen_ids, visited_nodes)
 
 
 def process_threads(posts: list[dict]):
@@ -33,8 +43,12 @@ def process_threads(posts: list[dict]):
 
     for post in posts:
         seen_comment_ids: set[str] = set()
-        for comment in _iter_comments(post.get("comments") or [], seen_comment_ids):
-            if comment.get("id") == "unknown":
+        visited_nodes: set[int] = set()
+        for comment in _iter_comments(
+            post.get("comments") or [], seen_comment_ids, visited_nodes
+        ):
+            comment_id = comment.get("id")
+            if not comment_id or comment_id == "unknown":
                 continue
 
             points = comment.get("points", 0) or 0

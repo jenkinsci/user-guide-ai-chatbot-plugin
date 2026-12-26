@@ -156,3 +156,39 @@ def test_scrape_thread_details_accepts_short_id_and_returns_none_on_exhausted_re
     assert mock_get.call_count == 3
     assert mock_get.call_args.args[0] == "https://old.reddit.com/comments/abc123/"
     assert mock_get.call_args.kwargs["timeout"] == scraper.REQUEST_TIMEOUT
+
+
+def test_scrape_thread_details_parent_without_fullname_falls_back_to_thread_id():
+    thread_html = """
+    <html><body>
+      <span class="redditname"><a href="/r/jenkinsci">jenkinsci</a></span>
+      <div id="siteTable">
+        <div class="thing" id="thing_t3_fallback">
+          <a class="title">Parent without fullname</a>
+        </div>
+      </div>
+      <div class="commentarea">
+        <div class="comment">
+          <div class="entry"><span class="tagline">[deleted]</span></div>
+          <div class="child">
+            <div class="comment" data-fullname="t1_nested_ok">
+              <div class="entry">
+                <a class="author">helper</a>
+                <div class="usertext-body"><p>Helpful reply</p></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </body></html>
+    """
+
+    with patch(
+        "data.collection.reddit_threads.reddit_threads_scraper.requests.get",
+        return_value=_mock_html_response(thread_html),
+    ):
+        details = scraper.scrape_thread_details("t3_fallback")
+
+    assert details is not None
+    child = [c for c in details.comments if c.id == "t1_nested_ok"][0]
+    assert child.parent_id == "t3_fallback"

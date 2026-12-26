@@ -262,3 +262,78 @@ def test_fetch_topic_details_returns_none_after_retries_fail():
         assert (
             retriever.fetch_topic_details("https://community.jenkins.io", 999) is None
         )
+
+
+def test_fetch_topic_previews_and_details_handle_null_or_non_dict_payloads():
+    filters = SearchFilters("using-jenkins", "support", None)
+
+    with patch(
+        "data.collection.discourse_topics.discourse_topics_retriever.requests.get",
+        side_effect=[
+            _mock_json_response(["unexpected"]),
+            _mock_json_response({"topic_list": None}),
+            _mock_json_response(["unexpected"]),
+        ],
+    ):
+        assert (
+            retriever.fetch_topic_previews(0, "https://community.jenkins.io", filters)
+            == []
+        )
+        assert (
+            retriever.fetch_topic_previews(0, "https://community.jenkins.io", filters)
+            == []
+        )
+        assert retriever.fetch_topic_details("https://community.jenkins.io", 55) is None
+
+
+def test_fetch_topic_details_handles_missing_solution_topic_id_and_self_reply_cycle():
+    payload = {
+        "id": 91,
+        "title": "Self-reply cycle",
+        "accepted_answers": [
+            {
+                "id": 301,
+                "username": "helper",
+                "cooked": "<p>Answer</p>",
+                "url": "/t/91/2",
+                "created_at": "2026-01-01T01:00:00Z",
+                "reactions": [],
+            }
+        ],
+        "post_stream": {
+            "posts": [
+                {
+                    "id": 300,
+                    "post_number": 1,
+                    "username": "op",
+                    "cooked": "<p>Question</p>",
+                    "created_at": "2026-01-01T00:00:00Z",
+                    "accepted_answer": False,
+                    "reply_to_post_number": 1,
+                    "reactions": [],
+                    "post_url": "/t/91/1",
+                },
+                {
+                    "id": 301,
+                    "post_number": 2,
+                    "username": "helper",
+                    "cooked": "<p>Answer</p>",
+                    "created_at": "2026-01-01T01:00:00Z",
+                    "accepted_answer": True,
+                    "reply_to_post_number": 2,
+                    "reactions": [],
+                    "post_url": "/t/91/2",
+                },
+            ]
+        },
+    }
+
+    with patch(
+        "data.collection.discourse_topics.discourse_topics_retriever.requests.get",
+        return_value=_mock_json_response(payload),
+    ):
+        topic = retriever.fetch_topic_details("https://community.jenkins.io", 91)
+
+    assert topic is not None
+    assert [s.id for s in topic.solutions] == [301]
+    assert topic.solutions[0].topic_id == 91

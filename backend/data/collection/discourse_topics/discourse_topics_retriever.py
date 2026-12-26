@@ -16,10 +16,15 @@ DISCOURSE_URL = "https://community.jenkins.io"
 REQUEST_TIMEOUT = 15
 
 
-def _iter_tree_posts(posts):
+def _iter_tree_posts(posts, seen_ids: set[int] | None = None):
+    if seen_ids is None:
+        seen_ids = set()
     for post in posts:
+        if post.id in seen_ids:
+            continue
+        seen_ids.add(post.id)
         yield post
-        yield from _iter_tree_posts(post.replies)
+        yield from _iter_tree_posts(post.replies, seen_ids)
 
 
 @retry_until_success(3.0, 3, reraise=True)
@@ -61,7 +66,10 @@ def fetch_topic_previews(
         response.raise_for_status()
 
         data = response.json()
-        topic_preview_list = data.get("topic_list", {}).get("topics", [])
+        if not isinstance(data, dict):
+            return []
+        topic_list = data.get("topic_list") or {}
+        topic_preview_list = topic_list.get("topics") or []
 
         return topic_preview_list
 
@@ -155,21 +163,31 @@ def fetch_topic_details(
         response.raise_for_status()
 
         response_data = response.json()
-        post_stream = response_data.get("post_stream", {})
-        posts = post_stream.get("posts", [])
+        if not isinstance(response_data, dict):
+            return None
+
+        resolved_topic_id = response_data.get("id") or topic_id
+        post_stream = response_data.get("post_stream") or {}
+        posts = post_stream.get("posts") or []
 
         solutions_list = response_data.get("accepted_answers") or []
 
         solutions = []
         solution_ids: set[int] = set()
         for sol in solutions_list:
-            solution = SolutionPost.from_dict(sol)
+            if not isinstance(sol, dict):
+                continue
+            sol_payload = (
+                sol
+                if sol.get("topic_id") is not None
+                else {**sol, "topic_id": resolved_topic_id}
+            )
+            solution = SolutionPost.from_dict(sol_payload)
             solutions.append(solution)
             solution_ids.add(solution.id)
 
         # Build the topic's tree
         hierarchical_posts = build_topic_tree(posts)
-        resolved_topic_id = response_data.get("id") or topic_id
 
         # Discourse Solved frequently marks accepted_answer on individual posts without populating accepted_answers
         for post in _iter_tree_posts(hierarchical_posts):

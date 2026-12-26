@@ -3,16 +3,29 @@ from pathlib import Path
 import os
 
 
-def _iter_answer_posts(posts: list[dict], seen_ids: set):
-    """Yield all non-OP posts and nested replies across the topic tree."""
+def _iter_answer_posts(
+    posts: list[dict], seen_ids: set, visited_nodes: set[int] | None = None
+):
+    """Yield all non-OP posts and nested replies across the topic tree safely."""
+    if visited_nodes is None:
+        visited_nodes = set()
+
     for post in posts:
+        node_key = id(post)
+        if node_key in visited_nodes:
+            continue
+        visited_nodes.add(node_key)
+
         post_id = post.get("id")
-        if post_id not in seen_ids:
+        if post_id is not None:
+            if post_id in seen_ids:
+                continue
             seen_ids.add(post_id)
             yield post
+
         replies = post.get("replies") or []
         if replies:
-            yield from _iter_answer_posts(replies, seen_ids)
+            yield from _iter_answer_posts(replies, seen_ids, visited_nodes)
 
 
 def _build_processed_topic(topic: dict, answer: dict, is_solution: bool) -> dict:
@@ -20,7 +33,7 @@ def _build_processed_topic(topic: dict, answer: dict, is_solution: bool) -> dict
         "topic_id": topic["topic_id"],
         "answer_id": answer["id"],
         "title": topic["title"],
-        "question": topic["posts"][0]["content"],
+        "question": topic["posts"][0].get("content", ""),
         "answer": answer["content"],
         "created_at": answer["created_at"],
         "url": answer["url"],
@@ -47,17 +60,26 @@ def process_topics(topics: list[dict]):
         if not posts:
             continue
 
-        seen_post_ids: set = {posts[0].get("id")}
+        starter_id = posts[0].get("id")
+        seen_post_ids: set = {starter_id} if starter_id is not None else set()
+        visited_nodes: set[int] = {id(posts[0])}
         answer_candidates = list(
-            _iter_answer_posts(posts[0].get("replies") or [], seen_post_ids)
+            _iter_answer_posts(
+                posts[0].get("replies") or [], seen_post_ids, visited_nodes
+            )
         )
-        answer_candidates.extend(_iter_answer_posts(posts[1:], seen_post_ids))
+        answer_candidates.extend(
+            _iter_answer_posts(posts[1:], seen_post_ids, visited_nodes)
+        )
 
         topic_solutions = topic.get("solutions") or []
-        seen_solution_ids = {sol["id"] for sol in topic_solutions}
+        seen_solution_ids = {
+            sol["id"] for sol in topic_solutions if sol.get("id") is not None
+        }
 
         for sol in topic_solutions:
-            topics_processed.append(_build_processed_topic(topic, sol, True))
+            if sol.get("id") is not None:
+                topics_processed.append(_build_processed_topic(topic, sol, True))
 
         for post in answer_candidates:
             if post.get("is_solution") and post.get("id") not in seen_solution_ids:

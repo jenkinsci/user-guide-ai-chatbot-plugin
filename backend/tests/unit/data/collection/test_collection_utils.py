@@ -100,3 +100,8 @@ def test_retry_reraise_succeeds_before_max_attempts(mock_time_sleep):
     assert flaky() == "recovered"
     assert state["count"] == 2
     assert mock_time_sleep.call_count == 1
+
+
+def test_retry_rejects_non_positive_max_attempts():
+    with pytest.raises(ValueError, match="max_attempts must be at least 1"):
+        retry_until_success(sleep_time=0.1, max_attempts=0)

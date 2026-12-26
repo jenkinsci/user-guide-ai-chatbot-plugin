@@ -72,7 +72,7 @@ def scrape_subreddit_threads(
             # Extract specific data from each container
             for single_thread in thread_elements:
                 thread_title_element = single_thread.find("a", class_="title")
-                raw_id = str(single_thread.get("id", ""))
+                raw_id = str(single_thread.get("id") or "")
                 if not thread_title_element or "_" not in raw_id:
                     continue
 
@@ -224,7 +224,7 @@ def scrape_thread_details(thread_id: str) -> Optional[ThreadDetails]:
                 # Parent ID Logic (To know which comment this replies to)
                 parent_node = comment_node.find_parent("div", class_="comment")
                 if parent_node:
-                    c_parent_id = parent_node.get("data-fullname")
+                    c_parent_id = parent_node.get("data-fullname") or thread_id
                 else:
                     # If there's no parent comment, it's a top-level reply to the main post
                     c_parent_id = thread_id
