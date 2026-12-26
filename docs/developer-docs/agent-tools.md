@@ -4,6 +4,17 @@ This document details the LangChain-based tools provided to the agent. These too
 
 The tools are dynamically generated and injected into the agent via the `get_tool_list` function, which accepts the current `chat_id`, the user's `context` (pre-fetched from PostgreSQL), and the `user_query`.
 
+## Read-only Tools
+
+Every tool must be marked read-only by setting `metadata = {"read_only": True}` right after the tool function.
+Example:
+```python
+tool_name.metadata = {"read_only": True}
+```
+This includes `ready_to_answer` and `declare_out_of_scope` in `agent.py`. When the agent is built, `check_tools_are_read_only` raises a `ValueError` if any tool is without the mark, so the agent can't run a tool that changes something in Jenkins.
+If you add a tool, mark it the same way.
+`tests/unit/agent/test_read_only_tools.py` fails if a tool from `get_tool_list` is missing the mark.
+
 ## Core Agent Tools
 
 These tools are explicitly exposed to the Large Language Model (LLM) to perform actions and retrieve information.
