@@ -265,6 +265,17 @@
 <h1>Agent Tools<a class="headerlink" href="#agent-tools" title="Link to this heading">¶</a></h1>
 <p>This document details the LangChain-based tools provided to the agent. These tools enable the agent to query external documentation, retrieve user-specific Jenkins contexts, inspect job configurations, and interact with the Jenkins workspace directly via the backend API.</p>
 <p>The tools are dynamically generated and injected into the agent via the <code class="docutils literal notranslate"><span class="pre">get_tool_list</span></code> function, which accepts the current <code class="docutils literal notranslate"><span class="pre">chat_id</span></code>, the user’s <code class="docutils literal notranslate"><span class="pre">context</span></code> (pre-fetched from PostgreSQL), and the <code class="docutils literal notranslate"><span class="pre">user_query</span></code>.</p>
+<section id="read-only-tools">
+<h2>Read-only Tools<a class="headerlink" href="#read-only-tools" title="Link to this heading">¶</a></h2>
+<p>Every tool must be marked read-only by setting <code class="docutils literal notranslate"><span class="pre">metadata</span> <span class="pre">=</span> <span class="pre">{&quot;read_only&quot;:</span> <span class="pre">True}</span></code> right after the tool function.
+Example:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="n">tool_name</span><span class="o">.</span><span class="n">metadata</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"read_only"</span><span class="p">:</span> <span class="kc">True</span><span class="p">}</span>
+</pre></div>
+</div>
+<p>This includes <code class="docutils literal notranslate"><span class="pre">ready_to_answer</span></code> and <code class="docutils literal notranslate"><span class="pre">declare_out_of_scope</span></code> in <code class="docutils literal notranslate"><span class="pre">agent.py</span></code>. When the agent is built, <code class="docutils literal notranslate"><span class="pre">check_tools_are_read_only</span></code> raises a <code class="docutils literal notranslate"><span class="pre">ValueError</span></code> if any tool is without the mark, so the agent can’t run a tool that changes something in Jenkins.
+If you add a tool, mark it the same way.
+<code class="docutils literal notranslate"><span class="pre">tests/unit/agent/test_read_only_tools.py</span></code> fails if a tool from <code class="docutils literal notranslate"><span class="pre">get_tool_list</span></code> is missing the mark.</p>
+</section>
 <section id="core-agent-tools">
 <h2>Core Agent Tools<a class="headerlink" href="#core-agent-tools" title="Link to this heading">¶</a></h2>
 <p>These tools are explicitly exposed to the Large Language Model (LLM) to perform actions and retrieve information.</p>
@@ -394,6 +405,7 @@
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">Agent Tools</a><ul>
+<li><a class="reference internal" href="#read-only-tools">Read-only Tools</a></li>
 <li><a class="reference internal" href="#core-agent-tools">Core Agent Tools</a><ul>
 <li><a class="reference internal" href="#vector-database-search">1. Vector Database Search</a></li>
 <li><a class="reference internal" href="#general-jenkins-context-retrieval">2. General Jenkins Context Retrieval</a></li>
