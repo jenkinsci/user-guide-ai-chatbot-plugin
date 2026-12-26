@@ -13,9 +13,21 @@ import os
 from pathlib import Path
 
 DISCOURSE_URL = "https://community.jenkins.io"
+REQUEST_TIMEOUT = 15
 
 
-@retry_until_success(3.0, 3)
+def _iter_tree_posts(posts, seen_ids: set[int] | None = None):
+    if seen_ids is None:
+        seen_ids = set()
+    for post in posts:
+        if post.id in seen_ids:
+            continue
+        seen_ids.add(post.id)
+        yield post
+        yield from _iter_tree_posts(post.replies, seen_ids)
+
+
+@retry_until_success(3.0, 3, reraise=True)
 def fetch_topic_previews(
     page: int, base_url: str, search_filters: SearchFilters
 ) -> List[Dict]:
@@ -46,25 +58,29 @@ def fetch_topic_previews(
 
     try:
         # Send the request
-        response = requests.get(endpoint, headers=headers, params=params)
+        response = requests.get(
+            endpoint, headers=headers, params=params, timeout=REQUEST_TIMEOUT
+        )
 
         # Raise HTTP error if occurs
         response.raise_for_status()
 
         data = response.json()
-        topic_preview_list = data.get("topic_list", {}).get("topics", [])
+        if not isinstance(data, dict):
+            return []
+        topic_list = data.get("topic_list") or {}
+        topic_preview_list = topic_list.get("topics") or []
 
         return topic_preview_list
 
     except requests.exceptions.RequestException as e:
-        # If HTTP error occurs log it and raise again exception
-        # in order to trigger the retry
+        # Re-raise original RequestException so retry/caller handlers receive the HTTP details
         print(f"[!] Error fetching topics: {e}")
-        raise Exception()
+        raise
 
 
 def fetch_topic_collection(
-    base_url: str, search_filters: SearchFilters
+    base_url: str, search_filters: SearchFilters, max_page_retries: int = 1
 ) -> TopicCollection:
     """
     Fetch an entire topic collection.
@@ -73,6 +89,7 @@ def fetch_topic_collection(
     Args:
         base_url (str): Discourse base url.
         search_filters (SearchFilters): Query's search filters.
+        max_page_retries (int): Additional page-level retries after per-request retries exhaust.
 
     Returns:
         TopicCollection: A Collection containing all the TopicSummary objs retrieved
@@ -81,6 +98,7 @@ def fetch_topic_collection(
     topic_collection = TopicCollection()
     current_page = 0
     n_topics = 0
+    page_failures = 0
 
     while True:
         try:
@@ -88,6 +106,7 @@ def fetch_topic_collection(
             fetched_topics = fetch_topic_previews(
                 current_page, base_url, search_filters
             )
+            page_failures = 0
 
             if fetched_topics:
                 n_topics += len(fetched_topics)
@@ -105,6 +124,10 @@ def fetch_topic_collection(
                 break
 
         except requests.exceptions.RequestException as e:
+            page_failures += 1
+            if page_failures > max_page_retries:
+                print(f"[!] Failed to fetch page {current_page} after retries: {e}")
+                raise
             print(f"[!] Error fetching page {current_page}: {e}")
             print("Retrying in 10s")
             time.sleep(10)
@@ -136,26 +159,55 @@ def fetch_topic_details(
     headers = {"Accept": "application/json"}
 
     try:
-        response = requests.get(endpoint, headers=headers)
+        response = requests.get(endpoint, headers=headers, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
 
         response_data = response.json()
-        post_stream = response_data.get("post_stream", {})
-        posts = post_stream.get("posts", [])
+        if not isinstance(response_data, dict):
+            return None
 
-        solutions_list = response_data.get("accepted_answers", [])
+        resolved_topic_id = response_data.get("id") or topic_id
+        post_stream = response_data.get("post_stream") or {}
+        posts = post_stream.get("posts") or []
+
+        solutions_list = response_data.get("accepted_answers") or []
 
         solutions = []
+        solution_ids: set[int] = set()
         for sol in solutions_list:
-            solution = SolutionPost.from_dict(sol)
+            if not isinstance(sol, dict):
+                continue
+            sol_payload = (
+                sol
+                if sol.get("topic_id") is not None
+                else {**sol, "topic_id": resolved_topic_id}
+            )
+            solution = SolutionPost.from_dict(sol_payload)
             solutions.append(solution)
+            solution_ids.add(solution.id)
 
         # Build the topic's tree
         hierarchical_posts = build_topic_tree(posts)
 
+        # Discourse Solved frequently marks accepted_answer on individual posts without populating accepted_answers
+        for post in _iter_tree_posts(hierarchical_posts):
+            if post.is_solution and post.id not in solution_ids:
+                solutions.append(
+                    SolutionPost(
+                        id=post.id,
+                        username=post.username,
+                        created_at=post.created_at,
+                        content=post.content,
+                        topic_id=resolved_topic_id,
+                        url=post.url,
+                        reactions=post.reactions,
+                    )
+                )
+                solution_ids.add(post.id)
+
         topic = TopicDetails(
-            topic_id=response_data.get("id"),
-            title=response_data.get("title"),
+            topic_id=resolved_topic_id,
+            title=response_data.get("title") or "Untitled",
             posts=hierarchical_posts,
             solutions=solutions,
         )
@@ -163,10 +215,8 @@ def fetch_topic_details(
         return topic
 
     except requests.exceptions.RequestException as e:
-        # If HTTP error occurs log it and raise again exception
-        # in order to trigger the retry
         print(f"[!] Error fetching topics: {e}")
-        raise Exception()
+        raise
 
 
 def discourse_topics_retriever(output_dir: Path):

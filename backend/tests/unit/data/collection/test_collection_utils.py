@@ -65,3 +65,43 @@ def test_retry_max_attempts_exceeded(mock_time_sleep):
 
     # Assert it tried exactly 2 times (so it slept 2 times)
     assert mock_time_sleep.call_count == 2
+
+
+@patch("time.sleep")
+def test_retry_reraise_propagates_final_exception_without_trailing_sleep(
+    mock_time_sleep,
+):
+    attempts = 0
+
+    @retry_until_success(sleep_time=0.25, max_attempts=3, reraise=True)
+    def always_timeout():
+        nonlocal attempts
+        attempts += 1
+        raise TimeoutError(f"attempt {attempts} timed out")
+
+    with pytest.raises(TimeoutError, match="attempt 3 timed out"):
+        always_timeout()
+
+    assert attempts == 3
+    assert mock_time_sleep.call_count == 2
+
+
+@patch("time.sleep")
+def test_retry_reraise_succeeds_before_max_attempts(mock_time_sleep):
+    state = {"count": 0}
+
+    @retry_until_success(sleep_time=0.25, max_attempts=3, reraise=True)
+    def flaky():
+        state["count"] += 1
+        if state["count"] == 1:
+            raise ConnectionError("transient")
+        return "recovered"
+
+    assert flaky() == "recovered"
+    assert state["count"] == 2
+    assert mock_time_sleep.call_count == 1
+
+
+def test_retry_rejects_non_positive_max_attempts():
+    with pytest.raises(ValueError, match="max_attempts must be at least 1"):
+        retry_until_success(sleep_time=0.1, max_attempts=0)
