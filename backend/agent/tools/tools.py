@@ -344,11 +344,14 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
         ordered_documents = documents
         if ENABLE_RERANKING:
             try:
-                ordered_documents: list[Document] = [
+                reranked_documents: list[Document] = [
                     data["document"]
                     for data in get_reranked_documents(user_query, documents)
                 ]
-            except Exception as e:
+                ordered_documents = (
+                    reranked_documents if reranked_documents else documents
+                )
+            except Exception:
                 ordered_documents = documents
 
         output = "These documents might be useful to answer user question:\n"
