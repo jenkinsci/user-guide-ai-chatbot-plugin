@@ -21,11 +21,11 @@ These functions handle the extraction and re-association of code blocks that wer
 
 ## Chunking and Retrieval Strategy
 
-The chunking and retrieval strategy differs between sources: 
+Documents are split into chunks of at most 500 characters. The chunking and retrieval strategy differs between sources:
 
-*   **`jenkins_docs`** and **`plugin_docs`** (Hybrid window retrieval): Chunked with an approximate overlap of 100 characters. During retrieval time, the overlap is removed and Window Retrieval is applied so that the *n* previous and *n* next chunks are fetched, giving the LLM clean text.
+*   **`jenkins_docs`** and **`plugin_docs`** (Hybrid window retrieval): Chunked with an approximate overlap of 100 characters. During retrieval time, the overlap is removed and Window Retrieval is applied so that the *n* previous and *n* next chunks (*n* = 3) are fetched, giving the LLM clean text.
 *   **`discourse_topics`** and **`reddit_threads`** (Parent-child retrieval): Chunked without overlap. At retrieval time, Parent-child Retrieval is applied. 
-*   **`code_blocks`**: When a code block is retrieved from the vector database, the related chunk is retrieved using `related_id`. Then, the *n* previous and *n* next chunks of the code block are retrieved; the same happens for the related chunk. Finally, the reconstructed code block is injected into the reconstructed related document.  
+*   **`code_blocks`**: When a code block is retrieved from the vector database, the related chunk is retrieved using `related_id`. Then, the *n* previous and *n* next chunks of the code block are retrieved (here *n* = 2), while the related chunk follows the strategy of its own source described above. Finally, the reconstructed code block is injected into the reconstructed related document.
 
 ![Chunking](../../_static/images/chunking.png)
 
