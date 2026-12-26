@@ -132,7 +132,12 @@ async def retrieve_chunk_context(
         )
 
     # 2. Fetch the text chunks
-    records, _ = get_with_metadata(payload_filter=payload_filter)
+    records, offset = get_with_metadata(payload_filter=payload_filter)
+    # Parent chunks can span pages in point ID order, independent of chunk_index.
+    while retrieval_type == "parent" and offset is not None:
+        page, offset = get_with_metadata(payload_filter=payload_filter, offset=offset)
+        records.extend(page)
+
     chunks = qdrant_record_to_langchain_doc(records)
 
     # Sort documents sequentially by chunk_index
