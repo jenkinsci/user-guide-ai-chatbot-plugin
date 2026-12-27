@@ -1,3 +1,4 @@
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -337,3 +338,69 @@ def test_fetch_topic_details_handles_missing_solution_topic_id_and_self_reply_cy
     assert topic is not None
     assert [s.id for s in topic.solutions] == [301]
     assert topic.solutions[0].topic_id == 91
+
+
+def test_discourse_topics_retriever_handles_empty_posts_preview(tmp_path):
+    previews = [
+        {
+            "id": tid,
+            "title": f"Topic {tid}",
+            "slug": f"t-{tid}",
+            "reply_count": 0,
+            "created_at": "2026-01-01",
+        }
+        for tid in (101, 102, 103)
+    ]
+    post = lambda pid: {
+        "id": pid,
+        "post_number": 1,
+        "username": "user",
+        "cooked": f"<p>Post {pid}</p>",
+        "created_at": "2026-01-01T00:00:00Z",
+        "accepted_answer": False,
+        "reply_to_post_number": None,
+        "reactions": [],
+        "post_url": f"/t/{pid}/1",
+    }
+    details = {
+        101: {
+            "id": 101,
+            "title": "Topic 101",
+            "accepted_answers": [],
+            "post_stream": {"posts": [post(1)]},
+        },
+        102: {
+            "id": 102,
+            "title": "Topic 102",
+            "accepted_answers": [],
+            "post_stream": {"posts": []},
+        },
+        103: {
+            "id": 103,
+            "title": "Topic 103",
+            "accepted_answers": [],
+            "post_stream": {"posts": [post(3)]},
+        },
+    }
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        if params is not None:
+            return _mock_json_response(
+                {"topic_list": {"topics": previews if params.get("page") == 0 else []}}
+            )
+        tid = int(url.removesuffix(".json").rsplit("/", 1)[-1])
+        return _mock_json_response(details[tid])
+
+    with (
+        patch(
+            "data.collection.discourse_topics.discourse_topics_retriever.requests.get",
+            side_effect=fake_get,
+        ),
+        patch("data.collection.discourse_topics.discourse_topics_retriever.time.sleep"),
+    ):
+        retriever.discourse_topics_retriever(tmp_path)
+
+    saved = json.loads(
+        (tmp_path / "raw" / "discourse_topics.json").read_text(encoding="utf-8")
+    )
+    assert [t["topic_id"] for t in saved["topics"]] == [101, 102, 103]
