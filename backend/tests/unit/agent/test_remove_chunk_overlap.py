@@ -27,3 +27,13 @@ def test_single_matching_letter_is_not_treated_as_overlap():
     result = remove_chunk_overlap(["Connect the agents", "start the build"])
 
     assert result == "Connect the agentsstart the build"
+
+
+def test_repeated_sentences_are_not_cut():
+    sentence = "Click Save and restart the agent. "
+    first = sentence * 6
+    second = sentence * 5  # starts with the last two sentences of first
+
+    result = remove_chunk_overlap([first, second])
+
+    assert result == sentence * 9

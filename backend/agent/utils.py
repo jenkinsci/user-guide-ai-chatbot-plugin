@@ -71,10 +71,12 @@ def remove_chunk_overlap(chunks: list[str]) -> str:
 
     # Shorter matches are usually a coincidence, not a real overlap
     min_overlap = 5
+    # Same as chunk_overlap in chunker.py, a real overlap is never longer
+    max_chunk_overlap = 100
     reconstructed_text = chunks[0]
 
     for next_chunk in chunks[1:]:
-        max_overlap = min(len(reconstructed_text), len(next_chunk))
+        max_overlap = min(len(reconstructed_text), len(next_chunk), max_chunk_overlap)
         overlap = 0
 
         # Try the longest possible overlap first
