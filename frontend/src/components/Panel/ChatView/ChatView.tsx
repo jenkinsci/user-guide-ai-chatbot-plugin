@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState, useRef } from "react";
+import { Box } from "@mui/material";
 import { ChatPlaceholder } from "./ChatPlaceholder/ChatPlaceholder";
 import ChatContent from "./ChatContent/ChatContent";
 import ChatFooter from "./ChatFooter/ChatFooter";
@@ -9,6 +10,7 @@ import {
   QuestionEntity,
 } from "../../../models/models";
 import ErrorBanner from "../../ErrorBanner";
+import RejectedEdit from "./RejectedEdit";
 import { readStreamLines } from "./readStreamLines";
 
 interface ChatViewProps {
@@ -42,6 +44,10 @@ export default function ChatView({
     qaPairId: number;
     text: string;
   } | null>(null);
+  // Edits of turns that no longer exist, so they have no edit box to go back to
+  const [rejectedEdits, setRejectedEdits] = useState<
+    { id: number; text: string }[]
+  >([]);
 
   const skipResetRef = useRef(false);
   const streamChatIdRef = useRef<number | null>(null);
@@ -577,6 +583,10 @@ export default function ChatView({
         // Another tab already replaced or removed this turn. The snapshot may be
         // stale, but it has no unsent turn if the reload fails too
         setMessages(() => snapshot.messages);
+        if (editedQaPairId !== undefined) {
+          const rejected = { id: Date.now(), text: prompt };
+          setRejectedEdits((prev) => [rejected, ...prev]);
+        }
         setErrorMessage(
           "This message was changed or removed elsewhere. Reloading the chat.",
         );
@@ -751,6 +761,19 @@ export default function ChatView({
           hasMoreOlder={hasMoreOlder}
           onLoadOlder={onLoadOlder}
         />
+      )}
+      {rejectedEdits.length > 0 && (
+        <Box sx={{ flexShrink: 0, maxHeight: "40%", overflowY: "auto" }}>
+          {rejectedEdits.map(({ id, text }) => (
+            <RejectedEdit
+              key={id}
+              text={text}
+              onDismiss={() =>
+                setRejectedEdits((prev) => prev.filter((e) => e.id !== id))
+              }
+            />
+          ))}
+        </Box>
       )}
       <ChatFooter
         activeChatId={activeChatId}
