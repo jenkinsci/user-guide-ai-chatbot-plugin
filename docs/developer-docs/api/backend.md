@@ -3,6 +3,8 @@
 Here are listed and documented all the FastApi backend server endpoints.
 
 ## Starting the server
+Use Python 3.12 to 3.14, since `run.py install` builds the virtualenv with it. If you use pyenv and don't have 3.14 installed, run `pyenv shell 3.12` (or 3.13) first, because `backend/.python-version` asks for 3.14.
+
 ```bash
 cd backend/
 python run.py install

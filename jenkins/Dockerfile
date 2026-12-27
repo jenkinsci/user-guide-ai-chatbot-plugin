@@ -1,5 +1,5 @@
 # Stage 1: Build the plugin (including the React frontend)
-FROM maven:3.10-eclipse-temurin-17 AS plugin-builder
+FROM maven:3.10-eclipse-temurin-21 AS plugin-builder
 
 WORKDIR /plugin_build
 
@@ -14,7 +14,7 @@ COPY frontend ./frontend
 RUN mvn clean package -DskipTests
 
 # Stage 2: Setup Jenkins middleware
-FROM jenkins/jenkins:lts-jdk17
+FROM jenkins/jenkins:lts-jdk21
 
 COPY jenkins/plugins.txt /usr/share/jenkins/ref/plugins.txt
 

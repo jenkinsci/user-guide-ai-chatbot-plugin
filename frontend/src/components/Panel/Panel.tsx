@@ -48,6 +48,10 @@ export default function Panel({
 
   const handleSelectChat = (chat: ChatEntity) => openChat(chat.id);
 
+  const handleChatDeleted = (chatId: number) => {
+    setActiveChatId((currentId) => (currentId === chatId ? null : currentId));
+  };
+
   return (
     <Drawer
       anchor="right"
@@ -94,6 +98,7 @@ export default function Panel({
           activeChatId={activeChatId}
           onSelectChat={handleSelectChat}
           onNewChat={handleNewChat}
+          onChatDeleted={handleChatDeleted}
         />
       </Box>
     </Drawer>

@@ -17,7 +17,7 @@ from manage_env import get_env
 from pydantic import BaseModel, Field
 from .prompts import ROUTER_SYSTEM_PROMPT, FINAL_LLM_SYSTEM_PROMPT
 from llm_client import get_llm_client
-from langchain_core.tools import tool
+from langchain_core.tools import tool, BaseTool
 
 ROUTER_LLM_PROVIDER = get_env("ROUTER_LLM_PROVIDER")
 ROUTER_LLM_MODEL_NAME = get_env("ROUTER_LLM_MODEL_NAME")
@@ -70,10 +70,25 @@ def ready_to_answer(current_knowledge: str, current_hypothesis: str):
     pass
 
 
+ready_to_answer.metadata = {"read_only": True}
+
+
 @tool(args_schema=RoutingArgs)
 def declare_out_of_scope(current_knowledge: str, current_hypothesis: str):
     """Call this tool ONLY when the user's query is completely unrelated to DevOps, Jenkins, or pipelines."""
     pass
+
+
+declare_out_of_scope.metadata = {"read_only": True}
+
+
+def check_tools_are_read_only(tools: list[BaseTool]) -> None:
+    """The agent may only read, so refuse any tool that isn't marked as read-only."""
+    not_read_only = [
+        t.name for t in tools if (t.metadata or {}).get("read_only") is not True
+    ]
+    if not_read_only:
+        raise ValueError(f"Tools not marked read-only: {', '.join(not_read_only)}")
 
 
 class Agent:
@@ -101,6 +116,7 @@ class Agent:
             ready_to_answer,
             declare_out_of_scope,
         ]
+        check_tools_are_read_only(self.tools)
         self.native_router = router_llm.bind_tools(self.tools)
 
         self.system_prompt = SystemMessage(content=ROUTER_SYSTEM_PROMPT)

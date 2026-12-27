@@ -5,6 +5,9 @@ This document describes the different test suites available for the project and 
 ## End-to-End Tests (Cypress)
 These tests verify the overall functionality of the application.
 
+The E2E Docker image uses Java 21 for both the Maven build and the Jenkins
+runtime. The Java version installed on the host does not affect these stages.
+
 To run the E2E tests, go to the project's root folder and run:
 
 ```bash

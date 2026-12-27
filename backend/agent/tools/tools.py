@@ -386,6 +386,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
 
         return output
 
+    fetch_from_vectordb.metadata = {"read_only": True}
+
     @tool
     async def get_general_jenkins_context() -> str:
         """
@@ -406,6 +408,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
         }
         return json.dumps(general_info, indent=2)
 
+    get_general_jenkins_context.metadata = {"read_only": True}
+
     @tool
     async def get_installed_plugin_list() -> str:
         """
@@ -419,6 +423,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
 
         return json.dumps(context["active_plugins"], indent=2)
 
+    get_installed_plugin_list.metadata = {"read_only": True}
+
     @tool
     async def get_job_details() -> str:
         """
@@ -430,6 +436,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
             return "[MISSING_CONTEXT]: tell the user to try to upload the context and try again."
 
         return json.dumps(context["job_details"], indent=2)
+
+    get_job_details.metadata = {"read_only": True}
 
     @tool
     async def get_build_details(log_search_query: str) -> str:
@@ -452,6 +460,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
 
         result = {"build_details": context["build_details"], "build_logs": logs}
         return json.dumps(result, indent=2)
+
+    get_build_details.metadata = {"read_only": True}
 
     @tool
     async def get_workspace_tree() -> str:
@@ -482,6 +492,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
         except Exception as e:
             print(f"Failed to fetch workspace tree: {e}")
             return f"Error retrieving workspace tree: {str(e)}"
+
+    get_workspace_tree.metadata = {"read_only": True}
 
     @tool
     async def get_workspace_file(file_path: str, workspace_id: str) -> str:
@@ -526,6 +538,8 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
         except Exception as e:
             print(f"Failed to read file {file_path}: {e}")
             return f"Error reading file: {str(e)}"
+
+    get_workspace_file.metadata = {"read_only": True}
 
     return [
         fetch_from_vectordb,

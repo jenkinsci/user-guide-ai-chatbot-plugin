@@ -18,6 +18,7 @@ interface ChatListProps {
   activeChatId?: number | null;
   onSelectChat: (session: ChatEntity) => void;
   onNewChat: () => void;
+  onChatDeleted: (chatId: number) => void;
   chats: ChatEntity[];
   setChats: React.Dispatch<React.SetStateAction<ChatEntity[]>>;
 }
@@ -38,6 +39,7 @@ export default function ChatList({
   activeChatId,
   onSelectChat,
   onNewChat,
+  onChatDeleted,
   chats,
   setChats,
 }: ChatListProps) {
@@ -149,6 +151,7 @@ export default function ChatList({
         method: "DELETE",
         path: `chats/${chatId}`,
       });
+      onChatDeleted(chatId);
     } catch (error) {
       console.error(`Failed to delete chat with ID ${chatId}:`, error);
       setChats((prevChats) => [...prevChats, chatToRestore]);
