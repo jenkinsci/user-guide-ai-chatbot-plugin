@@ -85,7 +85,12 @@ If you prefer you can set the same values for both.
 
 The supported providers are: "openai", "groq", "ollama", "anthropic".
 
-ROUTER_LLM_API_KEY (if the provider doesn't require it) and ROUTER_LLM_TEMPERATURE are optional.
+How the settings below are used, for both `ROUTER_LLM_*` and `FINAL_LLM_*`:
+
+- `*_BASE_URL` is only used by `ollama`. The other providers ignore it and use their default API URL.
+- `*_API_KEY` can be empty for `ollama`.
+- `*_TEMPERATURE` and `*_MAX_TOKENS` are required. If one is missing, the backend starts but can't answer messages.
+- `*_MAX_TOKENS` limits the conversation sent to the model, not the length of the answer. Values below 4000 are raised to 4000, and 2000 of them are kept free.
 
 ```bash
 ########### AGENT ############
