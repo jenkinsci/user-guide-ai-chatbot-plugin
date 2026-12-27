@@ -89,10 +89,10 @@ export default function ChatView({
   const fetchMessages = useCallback(
     async (
       chatId: number,
-      pairOffset: number,
+      beforeId: number | null,
       replace = false,
       limit = QA_PAIR_LIMIT,
-    ): Promise<boolean> => {
+    ): Promise<QAPairEntity[] | null> => {
       const generation = fetchGenerationRef.current;
       const isCurrent = () =>
         generation === fetchGenerationRef.current &&
@@ -102,7 +102,9 @@ export default function ChatView({
       try {
         const response = await apiCall({
           method: "GET",
-          path: `chats/${chatId}?limit=${limit}&offset=${pairOffset}`,
+          path:
+            `chats/${chatId}?limit=${limit}` +
+            (beforeId === null ? "&offset=0" : `&before_id=${beforeId}`),
         });
 
         if (!response.ok) {
@@ -111,9 +113,9 @@ export default function ChatView({
 
         const data = await response.json();
 
-        if (!isCurrent()) return false;
+        if (!isCurrent()) return null;
 
-        const newMessages = data["items"]
+        const newMessages: QAPairEntity[] = data["items"]
           .map(
             (el: {
               id: number;
@@ -125,7 +127,7 @@ export default function ChatView({
           )
           .reverse();
 
-        if (pairOffset === 0) {
+        if (beforeId === null) {
           isRemoteAnsweringRef.current = Boolean(data["is_answering"]);
           setIsRemoteAnswering(isRemoteAnsweringRef.current);
         }
@@ -133,7 +135,7 @@ export default function ChatView({
         if (replace) {
           setHasMoreOlder(newMessages.length === limit);
           setMessages(newMessages);
-          return true;
+          return newMessages;
         }
 
         if (newMessages.length < limit) {
@@ -147,13 +149,13 @@ export default function ChatView({
             ...old,
           ];
         });
-        return true;
+        return newMessages;
       } catch (error) {
         if (isCurrent()) {
           console.error("Failed to fetch older messages:", error);
           setErrorMessage("Failed to load chat history. Please try again.");
         }
-        return false;
+        return null;
       } finally {
         // A newer reload is still loading
         if (generation === fetchGenerationRef.current) setLoading(false);
@@ -162,36 +164,25 @@ export default function ChatView({
     [],
   );
 
-  // Every loaded pair with a server id exists on the server, newest first, so
-  // their count is the offset. It stays right after edit and retry replace turns.
-  const onLoadOlder = () => {
-    // Wait until the server confirms the new turn
-    if (!activeChatId || loading || unconfirmedQaIdRef.current !== null) return;
-    const confirmedPairs = messages.filter(
-      (m) => m.id !== unconfirmedQaIdRef.current,
-    ).length;
-    fetchMessages(activeChatId, confirmedPairs);
-  };
-
   // pairsToKeep keeps already loaded turns on screen
   const reloadMessages = useCallback(
     async (chatId: number, pairsToKeep = QA_PAIR_LIMIT) => {
       if (activeChatIdRef.current !== chatId) return false;
       fetchGenerationRef.current += 1;
       const reload = (async () => {
-        const firstPage = Math.min(
+        let limit = Math.min(
           MAX_QA_PAIR_LIMIT,
           Math.max(QA_PAIR_LIMIT, pairsToKeep),
         );
-        if (!(await fetchMessages(chatId, 0, true, firstPage))) return false;
-        // Older pages, e.g. for a failed edit far back
-        for (let offset = firstPage; offset < pairsToKeep;) {
-          const limit = Math.min(MAX_QA_PAIR_LIMIT, pairsToKeep - offset);
-          if (!(await fetchMessages(chatId, offset, false, limit)))
-            return false;
-          offset += limit;
+        let page = await fetchMessages(chatId, null, true, limit);
+        let loaded = page?.length ?? 0;
+        // Older pages, e.g. for a failed edit far back. A short page is the last one.
+        while (page?.length === limit && loaded < pairsToKeep) {
+          limit = Math.min(MAX_QA_PAIR_LIMIT, pairsToKeep - loaded);
+          page = await fetchMessages(chatId, page[0].id, false, limit);
+          loaded += page?.length ?? 0;
         }
-        return true;
+        return page !== null;
       })();
       pendingReloadRef.current = reload;
       try {
@@ -203,6 +194,20 @@ export default function ChatView({
     },
     [fetchMessages],
   );
+
+  // Pages from the oldest loaded turn rather than by count, which would skip turns
+  // after another tab edited the chat
+  const onLoadOlder = () => {
+    // Wait until the server confirms the new turn
+    if (!activeChatId || loading || unconfirmedQaIdRef.current !== null) return;
+    const oldestId = messages[0]?.id ?? null;
+    if (oldestId !== null && oldestId < 0) {
+      // The turn never got its server id, so there is nothing to page from
+      reloadMessages(activeChatId);
+      return;
+    }
+    fetchMessages(activeChatId, oldestId);
+  };
 
   // Show the answer once the server finishes it
   useEffect(() => {
@@ -295,6 +300,23 @@ export default function ChatView({
     return Boolean((await response.json())["stopped"]);
   };
 
+  const onStopFailed = async (chatId: number, error: unknown) => {
+    console.error("Failed to stop the answer:", error);
+    if (!(error instanceof ApiError && error.code === "answer_failed")) {
+      setErrorMessage("Failed to stop the answer. Please try again.");
+      return;
+    }
+
+    const answerFailed =
+      "The answer ended with an error and may not have been saved.";
+    setErrorMessage(answerFailed);
+    // An answer this view streams is reloaded once its stream ends
+    if (isRemoteAnsweringRef.current && !(await reloadMessages(chatId))) {
+      // The failed reload replaced the message with its own
+      setErrorMessage(answerFailed);
+    }
+  };
+
   // Keeps a newer draft
   const restoreDraft = (prompt: string) =>
     setInputValue((current) => (current.trim() ? current : prompt));
@@ -374,7 +396,8 @@ export default function ChatView({
 
       chatId = newChatId || activeChatId;
       streamChatIdRef.current = chatId;
-      const tempQaId = Date.now();
+      // Negative, so it can't be mistaken for a server id
+      const tempQaId = -Date.now();
 
       const optimisticQaPair = new QAPairEntity({
         id: tempQaId,
@@ -477,12 +500,9 @@ export default function ChatView({
                 stopRequestedRef.current &&
                 actualQaPairId !== null
               ) {
-                requestStop(chatId!, actualQaPairId).catch((error) => {
-                  console.error("Failed to stop the answer:", error);
-                  setErrorMessage(
-                    "Failed to stop the answer. Please try again.",
-                  );
-                });
+                requestStop(chatId!, actualQaPairId).catch((error) =>
+                  onStopFailed(chatId!, error),
+                );
               }
 
               const newContent: string = data["content"] || "";
@@ -624,8 +644,7 @@ export default function ChatView({
         }
       }
     } catch (error) {
-      console.error("Failed to stop the answer:", error);
-      setErrorMessage("Failed to stop the answer. Please try again.");
+      await onStopFailed(chatId, error);
     }
   };
 

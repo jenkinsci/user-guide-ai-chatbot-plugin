@@ -34,7 +34,9 @@ async def test_stop_waits_until_the_stopped_answer_is_saved():
     await started.wait()
 
     async with runs.lock(1):
-        assert await runs.stop(1) is True
+        run = await runs.stop(1)
+
+    assert run is not None and not run.failed
 
     assert log == ["agent cancelled", "agent cleaned up", "saved, stopped=True"]
     assert not runs.is_answering(1)
@@ -95,7 +97,7 @@ async def test_a_chat_runs_one_answer_at_a_time():
 
 
 async def test_stop_with_nothing_running():
-    assert await ChatRuns().stop(1) is False
+    assert await ChatRuns().stop(1) is None
 
 
 async def test_a_stop_for_an_answer_that_was_replaced_leaves_the_new_one_running():
@@ -105,11 +107,11 @@ async def test_a_stop_for_an_answer_that_was_replaced_leaves_the_new_one_running
     await started.wait()
 
     async with runs.lock(1):
-        assert await runs.stop(1, qa_pair_id=10) is False
+        assert await runs.stop(1, qa_pair_id=10) is None
     assert runs.is_answering(1) and log == []
 
     async with runs.lock(1):
-        assert await runs.stop(1, qa_pair_id=11) is True
+        assert await runs.stop(1, qa_pair_id=11) is not None
     assert log[-1] == "saved, stopped=True"
 
 

@@ -16,6 +16,7 @@ python run.py dev
 | `/chats/` | POST | Creates a new chat session |
 | `/chats/` | GET | Retrieves the paginated chat sessions |
 | `/chats/{chat_id}` | GET | Retrieves conversation history |
+| `/chats/{chat_id}/stop` | POST | Stops the answer being generated for a chat |
 | `/chats/{chat_id}/title` | PUT | Updates the title of a specific chat |
 | `/chats/{chat_id}` | DELETE | Deletes a chat session |
 | `/messages/send` | POST | Sends a message to the chatbot |
@@ -72,7 +73,7 @@ Retrieve the chat history
 
 ### `GET /chats/{chat_id}?limit=10&offset=0`
 
-Retrieves conversation history
+Retrieves conversation history, newest first. To load older messages, pass the `id` of the oldest loaded item as `before_id` instead of using `offset`, which can skip messages if the chat was edited in another tab.
 
 **Request body:**
 ```json
@@ -85,7 +86,26 @@ Retrieves conversation history
     "items": "QAPairResponse[]",
     "total_items": "int",
     "limit": "int",
-    "offset": "int"
+    "offset": "int",
+    "is_answering": "bool"
+}
+```
+
+---
+
+### `POST /chats/{chat_id}/stop?qa_pair_id=10`
+
+Stops the answer being generated for a chat and waits until it is saved. With `qa_pair_id`, only the answer of that message is stopped. Returns a 500 with the code `answer_failed` in `detail` if the answer failed, or if it or the agent memory could not be saved.
+
+**Request body:**
+```json
+{}
+```
+
+**Response:**
+```json
+{
+    "stopped": "bool"
 }
 ```
 

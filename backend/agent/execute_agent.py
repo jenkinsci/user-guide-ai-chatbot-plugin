@@ -2,7 +2,7 @@ from langchain_core.messages import BaseMessageChunk
 from langgraph.types import StreamMode
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import MessagesState
-from typing import AsyncIterator, Sequence
+from typing import AsyncIterator, Callable, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from manage_env import get_env
@@ -30,6 +30,8 @@ class AgentTurn:
     app: CompiledStateGraph | None = None
     config: RunnableConfig | None = None
     history_applied: bool = False
+    # Called for errors that end up as text in the answer instead of being raised
+    on_error: Callable[[], None] = lambda: None
 
 
 async def execute_agent_prod(
@@ -107,6 +109,8 @@ async def execute_agent_prod(
 
     except Exception as e:
         print(f"\n[CRITICAL ERROR] Execution interrupted: {str(e)}")
+        if turn is not None:
+            turn.on_error()
         yield "**System Error:** The AI encountered an unexpected issue. Please try again."
 
 
@@ -247,6 +251,8 @@ async def execute_agent_debug(
 
     except Exception as e:
         print(f"\n[CRITICAL ERROR] Execution interrupted: {str(e)}")
+        if turn is not None:
+            turn.on_error()
         yield "**System Error:** The AI encountered an unexpected issue. Please try again."
 
     finally:
@@ -270,9 +276,10 @@ async def execute_agent(
     checkpointer: AsyncPostgresSaver,
     qa_pair_id: int | None = None,
     rollback: Rollback | None = None,
+    on_error: Callable[[], None] = lambda: None,
 ) -> AsyncIterator[str]:
 
-    turn = AgentTurn()
+    turn = AgentTurn(on_error=on_error)
 
     if E2E_TEST:
         generator = execute_agent_mock(prompt)

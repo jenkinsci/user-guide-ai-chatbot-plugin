@@ -83,12 +83,16 @@ async def get_chat_history(
         20, ge=1, le=100, description="Number of messages to return per page"
     ),
     offset: int = Query(0, ge=0, description="Number of messages to skip"),
+    before_id: int | None = Query(
+        None, ge=1, le=2**31 - 1, description="Only return messages older than this one"
+    ),
     db_session: AsyncSession = Depends(get_database_session),
     current_user: User = Depends(get_current_user),
 ):
     """
     Retrieves the paginated history of a specific chat.
-    Messages are ordered from the newest to the oldest.
+    Messages are ordered from the newest to the oldest. Page with before_id rather than
+    offset, which skips messages if another tab edited the chat in the meantime.
     """
 
     # Verify that the chat exists, belongs to the user, and is not soft-deleted
@@ -128,6 +132,8 @@ async def get_chat_history(
         .limit(limit)
         .offset(offset)
     )
+    if before_id is not None:
+        history_query = history_query.where(models.QAPairEntity.id < before_id)
 
     paginated_results = (await db_session.execute(history_query)).scalars().all()
 
@@ -150,7 +156,8 @@ async def stop_answer(
 ):
     """
     Stops the answer being generated for a chat. With qa_pair_id, only the answer of
-    that turn is stopped. Returns once the stopped answer and the agent memory are saved.
+    that turn is stopped. Returns once the stopped answer and the agent memory are saved,
+    or fails with a 500 if the answer failed or they could not be.
     """
     query = select(models.ChatEntity).where(
         models.ChatEntity.id == chat_id,
@@ -167,9 +174,18 @@ async def stop_answer(
 
     await release_connection(db_session)
     async with runs.lock(chat_id):
-        stopped = await runs.stop(chat_id, qa_pair_id)
+        run = await runs.stop(chat_id, qa_pair_id)
 
-    return {"stopped": stopped}
+    if run is not None and run.failed:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={
+                "code": "answer_failed",
+                "message": "The answer failed or could not be saved completely.",
+            },
+        )
+
+    return {"stopped": run is not None}
 
 
 @router.put("/{chat_id}/title", response_model=schemas.ChatResponse)

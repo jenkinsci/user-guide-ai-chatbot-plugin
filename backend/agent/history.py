@@ -65,45 +65,45 @@ async def find_rollback_point_for_turns(
     checkpointer: BaseCheckpointSaver,
     chat_id: int,
     qa_pair_ids: list[int],
-    legacy_question: str | None,
+    legacy_questions: dict[int, str],
 ) -> Rollback | None:
     """
     Find the checkpoint before the earliest removed turn that has a tagged run.
-    Untagged turns failed before saving anything, so they are skipped. The exception
-    is a first removed turn sent before runs were tagged, which is still in memory
-    and can't be located, so the whole memory is dropped. legacy_question is that
-    turn's question, or None when the first removed turn was sent after tagging.
+    Turns without a tag failed before saving anything, so they are skipped. The
+    exception is turns sent before runs were tagged. legacy_questions maps the ids of
+    those among the removed turns to their questions. If any of them is in memory, it
+    can't be located there, so the whole memory is dropped, including earlier turns
+    that stay visible in the chat.
 
     Returns None if nothing has to be rolled back.
     """
+    untagged = (
+        await untagged_questions(checkpointer, chat_id) if legacy_questions else set()
+    )
     for qa_pair_id in qa_pair_ids:
+        if legacy_questions.get(qa_pair_id) in untagged:
+            return Rollback(None)
         rollback = await find_rollback_point(checkpointer, chat_id, qa_pair_id)
         if rollback is not None:
             return rollback
-        if (
-            qa_pair_id == qa_pair_ids[0]
-            and legacy_question is not None
-            and await has_untagged_question(checkpointer, chat_id, legacy_question)
-        ):
-            return Rollback(None)
     return None
 
 
-async def has_untagged_question(
-    checkpointer: BaseCheckpointSaver, chat_id: int, question: str
-) -> bool:
-    """Check if memory holds the question as sent before runs were tagged."""
+async def untagged_questions(
+    checkpointer: BaseCheckpointSaver, chat_id: int
+) -> set[str]:
+    """The questions in memory that were sent before runs were tagged."""
     latest = await checkpointer.aget_tuple(
         {"configurable": {"thread_id": str(chat_id), "checkpoint_ns": ""}}
     )
     if latest is None:
-        return False
-    return any(
-        isinstance(message, HumanMessage)
-        and not (message.id or "").startswith("question-")
-        and message.content == question
+        return set()
+    return {
+        message.content
         for message in latest.checkpoint["channel_values"].get("messages", [])
-    )
+        if isinstance(message, HumanMessage)
+        and not (message.id or "").startswith("question-")
+    }
 
 
 def apply_history_options(

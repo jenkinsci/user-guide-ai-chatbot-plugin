@@ -51,6 +51,7 @@ async def test_release_connection_before_waiting_for_answer(action, monkeypatch)
     monkeypatch.setattr(
         message, "find_rollback_point_for_turns", AsyncMock(return_value=None)
     )
+    monkeypatch.setattr(message, "get_legacy_questions", AsyncMock(return_value={}))
     monkeypatch.setattr(message, "soft_delete_qa_pairs", AsyncMock())
     monkeypatch.setattr(message, "stream_answer", AsyncMock(return_value="streamed"))
 
@@ -104,6 +105,7 @@ async def test_release_connection_before_waiting_for_chat_lock(action, monkeypat
     monkeypatch.setattr(
         message, "find_rollback_point_for_turns", AsyncMock(return_value=None)
     )
+    monkeypatch.setattr(message, "get_legacy_questions", AsyncMock(return_value={}))
     monkeypatch.setattr(message, "soft_delete_qa_pairs", AsyncMock())
     monkeypatch.setattr(message, "stream_answer", AsyncMock(return_value="streamed"))
 
@@ -148,14 +150,14 @@ async def test_release_connection_before_waiting_for_chat_lock(action, monkeypat
 
 
 @pytest.mark.parametrize("action", ["edit", "retry"])
-@pytest.mark.parametrize("runs_tagged, legacy_question", [(True, None), (False, "q")])
-async def test_only_legacy_turns_are_matched_by_question(
-    action, runs_tagged, legacy_question, monkeypatch
-):
+async def test_every_removed_legacy_turn_is_checked_against_memory(action, monkeypatch):
+    legacy_questions = {100: "q", 101: "later"}
+    get_legacy_questions = AsyncMock(return_value=legacy_questions)
     find_rollback = AsyncMock(return_value=None)
     monkeypatch.setattr(
-        message, "subsequent_qa_pair_ids", AsyncMock(return_value=[100])
+        message, "subsequent_qa_pair_ids", AsyncMock(return_value=[100, 101])
     )
+    monkeypatch.setattr(message, "get_legacy_questions", get_legacy_questions)
     monkeypatch.setattr(message, "find_rollback_point_for_turns", find_rollback)
     monkeypatch.setattr(message, "soft_delete_qa_pairs", AsyncMock())
     monkeypatch.setattr(message, "stream_answer", AsyncMock(return_value="streamed"))
@@ -166,7 +168,6 @@ async def test_only_legacy_turns_are_matched_by_question(
         chat=SimpleNamespace(user_id="user"),
         deleted_at=None,
         question=SimpleNamespace(content="q"),
-        runs_tagged=runs_tagged,
     )
     request = build_request(ChatRuns())
     user = SimpleNamespace(id="user")
@@ -182,7 +183,8 @@ async def test_only_legacy_turns_are_matched_by_question(
     else:
         await retry_message(100, request, Session(target), user)
 
-    assert find_rollback.await_args.args[3] == legacy_question
+    assert get_legacy_questions.await_args.args[1] == [100, 101]
+    assert find_rollback.await_args.args[2:] == ([100, 101], legacy_questions)
 
 
 async def test_new_turn_is_saved_as_tagged_before_its_answer_starts():

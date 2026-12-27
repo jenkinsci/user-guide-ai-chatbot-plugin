@@ -56,6 +56,26 @@ async def subsequent_qa_pair_ids(
     return list((await db_session.execute(query)).scalars().all())
 
 
+async def get_legacy_questions(
+    db_session: AsyncSession, qa_pair_ids: list[int]
+) -> dict[int, str]:
+    """
+    Questions by QAPair id, for those of qa_pair_ids sent before runs were tagged.
+    """
+    query = (
+        select(models.QAPairEntity.id, models.QuestionEntity.content)
+        .join(models.QAPairEntity.question)
+        .where(
+            models.QAPairEntity.id.in_(qa_pair_ids),
+            models.QAPairEntity.runs_tagged.is_(False),
+        )
+    )
+    return {
+        qa_pair_id: content
+        for qa_pair_id, content in (await db_session.execute(query)).all()
+    }
+
+
 async def soft_delete_qa_pairs(db_session: AsyncSession, qa_pair_ids: list[int]):
     """
     Soft-deletes the QAPairs of qa_pair_ids and their questions and answers.
@@ -188,6 +208,9 @@ async def answer_question(
     # unusable, so the answer is saved with a separate one
     agent_session = AsyncSessionLocal()
 
+    def on_agent_error():
+        run.failed = True
+
     async def stream_from_agent():
         # A stop cancels this task, so it must not await anything after the agent
         # finished, or a complete answer would be recorded as stopped
@@ -199,6 +222,7 @@ async def answer_question(
             agent_checkpointer,
             run.qa_pair_id,
             rollback,
+            on_agent_error,
         ):
             accumulated_answer += chunk
             run.emit({"event": "chunk", "content": chunk})
@@ -222,7 +246,7 @@ async def answer_question(
             + "[System: Generation interrupted]",
         )
 
-        run.emit({"event": "error", "detail": "Generation failed"})
+        run.fail()
         return
 
     if stopped:
@@ -298,7 +322,7 @@ async def retry_message(
             request.app.state.agent_checkpointer,
             target_qa.chat_id,
             removed_qa_pair_ids,
-            None if target_qa.runs_tagged else original_question_text,
+            await get_legacy_questions(db_session, removed_qa_pair_ids),
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later
@@ -356,7 +380,6 @@ async def edit_message(
     if not target_qa or target_qa.chat.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Message not found.")
 
-    original_question_text = target_qa.question.content
     runs = request.app.state.chat_runs
 
     await release_connection(db_session)
@@ -380,7 +403,7 @@ async def edit_message(
             request.app.state.agent_checkpointer,
             target_qa.chat_id,
             removed_qa_pair_ids,
-            None if target_qa.runs_tagged else original_question_text,
+            await get_legacy_questions(db_session, removed_qa_pair_ids),
         )
 
         # Memory is rewound before the turns are removed from the chat. If a later

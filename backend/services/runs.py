@@ -18,6 +18,8 @@ class ChatRun:
         self.chat_id = chat_id
         self.qa_pair_id = qa_pair_id
         self.finished = asyncio.Event()
+        # The agent failed, or the answer or the agent memory could not be saved
+        self.failed = False
         self.task: asyncio.Task | None = None
         self._events: asyncio.Queue[dict | None] = asyncio.Queue()
         self._agent_task: asyncio.Task | None = None
@@ -26,6 +28,10 @@ class ChatRun:
 
     def emit(self, event: dict) -> None:
         self._events.put_nowait(event)
+
+    def fail(self) -> None:
+        self.failed = True
+        self.emit({"event": "error", "detail": "Generation failed"})
 
     async def events(self) -> AsyncIterator[dict]:
         while (event := await self._events.get()) is not None:
@@ -108,18 +114,19 @@ class ChatRuns:
         run.task = asyncio.create_task(self._drive(run, job))
         return run
 
-    async def stop(self, chat_id: int, qa_pair_id: int | None = None) -> bool:
+    async def stop(self, chat_id: int, qa_pair_id: int | None = None) -> ChatRun | None:
         """
-        Stops the chat's run and waits until its answer and agent memory are saved.
+        Stops the chat's run and waits until it has finished. If the returned run has
+        failed, its answer or agent memory may not be saved completely.
         With qa_pair_id, only the run of that turn is stopped, so a stop meant for an
         answer that was already replaced cannot stop the new one.
-        The caller must hold the chat's lock. Returns False if nothing was stopped.
+        The caller must hold the chat's lock. Returns None if nothing was stopped.
         """
         run = self._runs.get(chat_id)
         if run is None or (qa_pair_id is not None and run.qa_pair_id != qa_pair_id):
-            return False
+            return None
         await run.stop()
-        return True
+        return run
 
     async def shutdown(self) -> None:
         runs = list(self._runs.values())
@@ -134,7 +141,7 @@ class ChatRuns:
             await job(run)
         except Exception as error:
             print(f"[-] Run for chat {run.chat_id} failed: {error}")
-            run.emit({"event": "error", "detail": "Generation failed"})
+            run.fail()
         finally:
             if self._runs.get(run.chat_id) is run:
                 del self._runs[run.chat_id]

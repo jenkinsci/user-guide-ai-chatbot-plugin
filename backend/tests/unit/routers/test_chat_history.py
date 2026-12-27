@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
 from routers.chat import get_chat_history
 
 
@@ -33,6 +35,7 @@ async def test_an_answer_that_finishes_during_the_history_read_is_still_reported
         request,
         limit=10,
         offset=0,
+        before_id=None,
         db_session=db_session,
         current_user=SimpleNamespace(id="user"),
     )
@@ -41,7 +44,8 @@ async def test_an_answer_that_finishes_during_the_history_read_is_still_reported
     assert response.is_answering
 
 
-async def test_history_orders_by_qa_pair_id():
+@pytest.mark.parametrize("before_id", [None, 42])
+async def test_history_query(before_id):
     runs = SimpleNamespace(is_answering=lambda chat_id: False)
     chat_result = MagicMock()
     chat_result.scalars.return_value.first.return_value = SimpleNamespace(id=5)
@@ -66,6 +70,7 @@ async def test_history_orders_by_qa_pair_id():
         request,
         limit=10,
         offset=0,
+        before_id=before_id,
         db_session=db_session,
         current_user=SimpleNamespace(id="user"),
     )
@@ -74,3 +79,4 @@ async def test_history_orders_by_qa_pair_id():
     order_by = str(queries[2]).split("ORDER BY")[1]
     assert "qa_pairs.id DESC" in order_by
     assert "created_at" not in order_by
+    assert ("qa_pairs.id < " in str(queries[2])) == (before_id is not None)
