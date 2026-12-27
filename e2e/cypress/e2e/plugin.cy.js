@@ -11,6 +11,18 @@ describe("Check Frontend UI injection correctness", () => {
   });
 });
 
+describe("Narrow layout (Jenkins hides the footer at <= 767px)", () => {
+  it("Should keep the chatbot button accessible", () => {
+    cy.viewport(767, 800);
+    cy.visit("/");
+    cy.get("#jenkins-ai-chatbot-root", { timeout: 15000 }).should("exist");
+    cy.get("#footer #jenkins-ai-chatbot-root").should("not.exist");
+    cy.get('[data-cy="open-chatbot"]', { timeout: 15000 })
+      .should("be.visible")
+      .click();
+  });
+});
+
 describe("Chat Interactions: Send, Edit, Retry Message and Upload Context", () => {
   beforeEach(() => {
     cy.visit("/");

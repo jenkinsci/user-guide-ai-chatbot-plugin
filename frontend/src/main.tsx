@@ -3,11 +3,9 @@ import { createRoot } from "react-dom/client";
 import "./index.css";
 import App from "./App.tsx";
 import { ColorModeProvider } from "./theme/ThemeContext.tsx";
+import { resolveChatbotRoot } from "./mount.ts";
 
-createRoot(
-  document.getElementById("jenkins-ai-chatbot-root") ||
-    document.getElementById("root")!,
-).render(
+createRoot(resolveChatbotRoot()).render(
   <StrictMode>
     <ColorModeProvider>
       <App />
