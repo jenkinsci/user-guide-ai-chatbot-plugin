@@ -4,7 +4,7 @@ from routers.auth import get_current_user, User
 from database import get_database_session
 import schemas
 from langchain_qdrant import QdrantVectorStore
-from vectordb.qdrant import get_vector_store
+from vectordb.qdrant import get_embedding_tokenizer, get_vector_store
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_core.documents import Document
 from typing import List
@@ -36,9 +36,12 @@ async def manage_logs(
         if not logs_content:
             return False
 
-        text_splitter = RecursiveCharacterTextSplitter(
-            chunk_size=1500,
-            chunk_overlap=200,
+        # The embedding model ignores text past its token limit, so size chunks in its tokens
+        tokenizer, max_tokens = get_embedding_tokenizer()
+        text_splitter = RecursiveCharacterTextSplitter.from_huggingface_tokenizer(
+            tokenizer,
+            chunk_size=max_tokens,
+            chunk_overlap=max_tokens // 6,
             separators=[
                 r"\n(?=\[Pipeline\] stage)",  # 1. Prioritize splitting at new Jenkins stages
                 r"\n(?=\[?(?:ERROR|FATAL|Exception))",  # 2. Keep errors at the start of a chunk
@@ -46,7 +49,8 @@ async def manage_logs(
                 r"\n(?=\[?\d{2}:\d{2}:\d{2})",  # 4. Time timestamps (e.g., 14:32:01)
                 "\n\n",  # 5. Fallback: double newline
                 "\n",  # 6. Fallback: single newline
-                " ",  # 7. Absolute fallback: spaces
+                " ",  # 7. Fallback: spaces
+                "",  # 8. Absolute fallback: a single word longer than the limit
             ],
             is_separator_regex=True,
         )

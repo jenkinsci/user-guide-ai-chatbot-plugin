@@ -21,6 +21,15 @@ SPARSE_EMBEDDINGS = FastEmbedSparse(model_name=FAST_EMBED_SPARSE_MODEL_NAME)
 EMBEDDING_SIZE = int(get_env("EMBEDDING_SIZE"))
 
 
+def get_embedding_tokenizer():
+    """
+    Returns the dense embedding model's tokenizer and how many text tokens the model reads.
+    """
+    model = DENSE_EMBEDDINGS._client
+    special_tokens = model.tokenizer.num_special_tokens_to_add()
+    return model.tokenizer, model.max_seq_length - special_tokens
+
+
 @ttl_cache(maxsize=1, ttl=TTL_QDRANT_CACHE - 1)
 def get_qdrant_client():
     """

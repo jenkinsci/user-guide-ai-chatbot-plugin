@@ -49,7 +49,7 @@ async def get_build_logs(
         )
 
         documents = await hybrid_retriever(
-            query=query, payload_filter=payload_filter, k=3
+            query=query, payload_filter=payload_filter, k=8
         )
 
         if not documents:

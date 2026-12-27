@@ -15,4 +15,5 @@ for key, value in {
 demo_qdrant = types.ModuleType("vectordb.qdrant")
 demo_qdrant.get_vector_store = None
 demo_qdrant.get_with_metadata = None
+demo_qdrant.get_embedding_tokenizer = None
 sys.modules.setdefault("vectordb.qdrant", demo_qdrant)
