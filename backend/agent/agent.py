@@ -14,7 +14,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from manage_env import get_env
 from pydantic import BaseModel, Field
 from .prompts import ROUTER_SYSTEM_PROMPT, FINAL_LLM_SYSTEM_PROMPT
-from .history import trim_prompt_history
+from .prompt_history import trim_prompt_history
 from llm_client import get_llm_client
 from langchain_core.tools import tool, BaseTool
 

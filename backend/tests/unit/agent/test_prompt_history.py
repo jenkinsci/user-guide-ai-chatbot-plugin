@@ -4,10 +4,12 @@ from unittest.mock import AsyncMock
 import pytest
 import tiktoken
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
 
 from agent import agent as agent_module
 from agent.agent import Agent
-from agent.history import trim_prompt_history
+from agent.prompt_history import trim_prompt_history
 
 
 @pytest.mark.parametrize("node", ["router", "final"])
@@ -65,6 +67,82 @@ async def test_model_receives_question_and_build_evidence(node, log_lines, monke
         encoding = tiktoken.get_encoding("cl100k_base")
         assert sum(len(encoding.encode_ordinary(m.content)) for m in history) <= 6000
         assert result.content == payload
+
+
+@pytest.mark.parametrize("log_lines", [4, 2000])
+async def test_follow_up_keeps_the_previous_question_and_answer(log_lines, monkeypatch):
+    monkeypatch.setattr(agent_module, "ROUTER_LLM_MAX_TOKENS", 8000)
+    monkeypatch.setattr(agent_module, "FINAL_LLM_MAX_TOKENS", 8000)
+
+    @tool
+    def get_build_details() -> str:
+        """Fetch the nightly build log."""
+        return "Branch does not exist.\n" + "Checking out branch.\n" * log_lines
+
+    question = "Why did the nightly build fail?"
+    answer = "It references a deleted branch."
+    follow_up = "How do I fix that?"
+    agent = Agent.__new__(Agent)
+    agent.tools = [get_build_details]
+    agent.checkpointer = InMemorySaver()
+    agent.system_prompt = SystemMessage(content="route")
+    agent.native_router = AsyncMock()
+    agent.native_router.ainvoke.side_effect = [
+        AIMessage(
+            content="",
+            tool_calls=[{"name": "get_build_details", "args": {}, "id": "log"}],
+        ),
+        AIMessage(content="Ready to answer"),
+        AIMessage(content="Ready to answer"),
+    ]
+    agent.final_llm = AsyncMock()
+    agent.final_llm.ainvoke.side_effect = [
+        AIMessage(content=answer),
+        AIMessage(content="Update the branch name."),
+    ]
+
+    graph = agent.create_state_graph()
+    config = {"configurable": {"thread_id": "nightly"}}
+    await graph.ainvoke({"messages": [HumanMessage(content=question)]}, config)
+    await graph.ainvoke({"messages": [HumanMessage(content=follow_up)]}, config)
+
+    for model in (agent.native_router, agent.final_llm):
+        _, *history = model.ainvoke.await_args.args[0]
+        assert history[0].content == question
+        assert history[-2].content == answer
+        assert history[-1].content == follow_up
+        if log_lines == 2000:
+            assert [m.type for m in history] == ["human", "ai", "human"]
+        else:
+            assert any(isinstance(m, ToolMessage) for m in history)
+
+
+def test_previous_question_and_answer_must_fit_as_a_pair():
+    question = HumanMessage(content="What failed?")
+    log_call = AIMessage(
+        content="", tool_calls=[{"name": "log", "args": {}, "id": "log"}]
+    )
+    log = ToolMessage(content="Build step\n" * 200, tool_call_id="log")
+    answer = AIMessage(content="Missing branch.")
+    follow_up = HumanMessage(content="How do I fix that?")
+    encoding = tiktoken.get_encoding("cl100k_base")
+    pair_and_follow_up = [question, answer, follow_up]
+    budget = sum(len(encoding.encode_ordinary(m.content)) for m in pair_and_follow_up)
+
+    messages = [question, log_call, log, answer, follow_up]
+    assert trim_prompt_history(messages, budget - 1) == [follow_up]
+    assert trim_prompt_history(messages, budget) == pair_and_follow_up
+
+
+def test_interrupted_turn_does_not_supply_a_router_decision_as_the_answer():
+    question = HumanMessage(content="Read the build log " * 200)
+    decision = AIMessage(content="[READY]: Tool budget used up")
+    follow_up = HumanMessage(content="Try again?")
+    call = AIMessage(content="", tool_calls=[{"name": "log", "args": {}, "id": "log"}])
+    result = ToolMessage(content="Build step\n" * 2000, tool_call_id="log")
+    messages = [question, call, result, decision, follow_up]
+
+    assert trim_prompt_history(messages, 2000) == [follow_up]
 
 
 def test_parallel_tools_keep_matching_results_and_the_latest_question():

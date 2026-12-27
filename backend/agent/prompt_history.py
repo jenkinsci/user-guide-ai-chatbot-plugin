@@ -64,6 +64,34 @@ def trim_prompt_history(
     def message_size(message: BaseMessage) -> int:
         return sizes[id(message)]
 
+    def previous_exchange(start: int, remaining: int) -> list[BaseMessage]:
+        """Recover the last omitted turn's question and reply without its tool traffic."""
+        if start < 2:
+            return []
+        reply = messages[start - 1]
+        if (
+            not isinstance(reply, AIMessage)
+            or reply.tool_calls
+            or reply.invalid_tool_calls
+        ):
+            return []
+        # An interrupted turn can end at the router, before the user gets an answer.
+        if (
+            not isinstance(messages[start - 2], AIMessage)
+            and isinstance(reply.content, str)
+            and reply.content.startswith(
+                ("[READY]:", "[OUT_OF_SCOPE]:", "[MISSING_CONTEXT]:")
+            )
+        ):
+            return []
+        for index in range(start - 2, -1, -1):
+            question = messages[index]
+            if isinstance(question, HumanMessage):
+                if message_size(question) + message_size(reply) <= remaining:
+                    return [question, reply]
+                break
+        return []
+
     history = trim_messages(
         messages,
         max_tokens=max_tokens,
@@ -72,7 +100,10 @@ def trim_prompt_history(
         start_on="human",
     )
     if history:
-        return history
+        if len(history) == len(messages):
+            return history
+        remaining = max_tokens - sum(map(message_size, history))
+        return previous_exchange(len(messages) - len(history), remaining) + history
 
     question_index = next(
         (
@@ -130,4 +161,4 @@ def trim_prompt_history(
             size = _size(rounds[i])
         remaining -= size
 
-    return [question, *rounds]
+    return [*previous_exchange(question_index, remaining), question, *rounds]
