@@ -118,7 +118,7 @@ def test_placeholder_in_two_overlapping_chunks(snippet_folder):
 )
 def test_placeholder_cut_at_chunk_boundary(snippet_folder, feed, snippets_per_slice):
     agent_page = Document(
-        page_content="a" * 493 + "[[CODE_BLOCK_0]]" + "b" * 85, id=AGENT_PAGE_ID
+        page_content="a" * 485 + "[[CODE_BLOCK_0]]" + "b" * 85, id=AGENT_PAGE_ID
     )
 
     page_slices, _ = process_doc_list([agent_page], feed, snippet_folder)
