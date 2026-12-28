@@ -62,6 +62,50 @@ async def test_retrieve_chunk_context_restores_code_block_indentation(monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_retrieve_chunk_context_uses_empty_separator_when_present(monkeypatch):
+    code = "print('" + "z" * 650 + "')"
+    page = _record(
+        1,
+        "Run this\n[[CODE_BLOCK_0]]",
+        {
+            "parent_id": "J_DOC",
+            "data_source": "jenkins_docs",
+            "chunk_index": 0,
+            "total_chunks": 1,
+            "cb_ids": ["CB_J_DOC_N_0"],
+        },
+    )
+    cb_first = _record(
+        2,
+        code[:500],
+        {"parent_id": "CB_J_DOC_N_0", "chunk_index": 0, "cb_index": 0},
+    )
+    cb_second = _record(
+        3,
+        code[500:],
+        {
+            "parent_id": "CB_J_DOC_N_0",
+            "chunk_index": 1,
+            "cb_index": 0,
+            "separator_before": "",
+        },
+    )
+    hit = Document(
+        page_content=page.payload["page_content"], metadata=page.payload["metadata"]
+    )
+    monkeypatch.setattr(
+        tools,
+        "get_with_metadata",
+        Mock(side_effect=[([page], None), ([cb_first, cb_second], None)]),
+    )
+
+    text, blocks = await tools.retrieve_chunk_context(hit, "window", None)
+
+    assert blocks == [code]
+    assert text == "Run this\n" + code
+
+
+@pytest.mark.asyncio
 async def test_retrieve_chunk_context_uses_newline_fallback_for_old_indexes(
     monkeypatch,
 ):

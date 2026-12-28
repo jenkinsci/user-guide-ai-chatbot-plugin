@@ -28,3 +28,21 @@ def test_split_code_blocks_keep_indentation_when_rejoined():
         )
         assert joined == code
         assert joined.splitlines()[-1] == "  numExecutors: 2"
+
+
+def test_split_code_blocks_without_gap_store_empty_separator():
+    code = "print('" + "z" * 650 + "')"
+    _, blocks = process_page("/doc/pipeline/", f"<pre>{code}</pre>", {})
+    assert blocks[0].page_content == code
+
+    with TemporaryDirectory() as tmp:
+        chunks, _ = process_doc_list(blocks, "code_blocks", Path(tmp))
+
+    assert [len(chunk.page_content) for chunk in chunks] == [500, 159]
+    assert chunks[1].metadata["separator_before"] == ""
+
+    joined = chunks[0].page_content + "".join(
+        chunk.metadata.get("separator_before", "\n") + chunk.page_content
+        for chunk in chunks[1:]
+    )
+    assert joined == code
