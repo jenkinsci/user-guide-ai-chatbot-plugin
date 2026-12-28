@@ -145,6 +145,8 @@ def trim_prompt_history(
         for call in m.tool_calls
     }
     remaining -= sum(message_size(m) for m in rounds if not isinstance(m, ToolMessage))
+    previous = previous_exchange(question_index, remaining)
+    previous_tokens = sum(map(message_size, previous))
     # Keep small results intact before sharing the remaining tokens among large ones.
     results = sorted(
         ((i, m) for i, m in enumerate(rounds) if isinstance(m, ToolMessage)),
@@ -154,11 +156,23 @@ def trim_prompt_history(
         limit = remaining // (len(results) - position)
         size = message_size(result)
         if size > limit:
-            excerpt = _tool_excerpt(
-                result, result.name or call_names.get(result.tool_call_id, ""), limit
-            )
+            # A single excerpt can spare up to half its budget for the previous Q&A.
+            excerpt_budget = limit
+            if (
+                len(results) == 1
+                and previous_tokens <= limit // 2
+                and limit - previous_tokens > _MARKER_TOKENS
+            ):
+                excerpt_budget -= previous_tokens
+            name = result.name or call_names.get(result.tool_call_id, "")
+            excerpt = _tool_excerpt(result, name, excerpt_budget)
+            if excerpt_budget < limit and excerpt == _MARKER:
+                # The first character may need more than one token.
+                excerpt = _tool_excerpt(result, name, limit)
             rounds[i] = result.model_copy(update={"content": excerpt})
             size = _size(rounds[i])
         remaining -= size
 
-    return [*previous_exchange(question_index, remaining), question, *rounds]
+    if previous_tokens > remaining:
+        previous = []
+    return [*previous, question, *rounds]

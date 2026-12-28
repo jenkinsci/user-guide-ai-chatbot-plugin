@@ -69,15 +69,22 @@ async def test_model_receives_question_and_build_evidence(node, log_lines, monke
         assert result.content == payload
 
 
-@pytest.mark.parametrize("log_lines", [4, 2000])
-async def test_follow_up_keeps_the_previous_question_and_answer(log_lines, monkeypatch):
+@pytest.mark.parametrize(
+    "log_lengths",
+    [(4,), (2000,), (4, 2000)],
+    ids=["short-log", "long-log", "long-second-lookup"],
+)
+async def test_follow_up_keeps_the_previous_question_and_answer(
+    log_lengths, monkeypatch
+):
     monkeypatch.setattr(agent_module, "ROUTER_LLM_MAX_TOKENS", 8000)
     monkeypatch.setattr(agent_module, "FINAL_LLM_MAX_TOKENS", 8000)
+    log_lines = iter(log_lengths)
 
     @tool
     def get_build_details() -> str:
         """Fetch the nightly build log."""
-        return "Branch does not exist.\n" + "Checking out branch.\n" * log_lines
+        return "Branch does not exist.\n" + "Checking out branch.\n" * next(log_lines)
 
     question = "Why did the nightly build fail?"
     answer = "It references a deleted branch."
@@ -87,14 +94,15 @@ async def test_follow_up_keeps_the_previous_question_and_answer(log_lines, monke
     agent.checkpointer = InMemorySaver()
     agent.system_prompt = SystemMessage(content="route")
     agent.native_router = AsyncMock()
-    agent.native_router.ainvoke.side_effect = [
+    lookups = [
         AIMessage(
             content="",
-            tool_calls=[{"name": "get_build_details", "args": {}, "id": "log"}],
-        ),
-        AIMessage(content="Ready to answer"),
-        AIMessage(content="Ready to answer"),
+            tool_calls=[{"name": "get_build_details", "args": {}, "id": f"log-{i}"}],
+        )
+        for i in range(1, len(log_lengths) + 1)
     ]
+    ready = AIMessage(content="Ready to answer")
+    agent.native_router.ainvoke.side_effect = [lookups[0], ready, *lookups[1:], ready]
     agent.final_llm = AsyncMock()
     agent.final_llm.ainvoke.side_effect = [
         AIMessage(content=answer),
@@ -108,10 +116,16 @@ async def test_follow_up_keeps_the_previous_question_and_answer(log_lines, monke
 
     for model in (agent.native_router, agent.final_llm):
         _, *history = model.ainvoke.await_args.args[0]
+        if len(log_lengths) == 2:
+            *history, call, result = history
+            assert isinstance(call, AIMessage) and isinstance(result, ToolMessage)
+            assert call.tool_calls[0]["id"] == result.tool_call_id == "log-2"
+            assert result.content.startswith("Branch does not exist.")
+            assert result.content.endswith("[truncated]")
         assert history[0].content == question
         assert history[-2].content == answer
         assert history[-1].content == follow_up
-        if log_lines == 2000:
+        if 2000 in log_lengths:
             assert [m.type for m in history] == ["human", "ai", "human"]
         else:
             assert any(isinstance(m, ToolMessage) for m in history)
@@ -132,6 +146,42 @@ def test_previous_question_and_answer_must_fit_as_a_pair():
     messages = [question, log_call, log, answer, follow_up]
     assert trim_prompt_history(messages, budget - 1) == [follow_up]
     assert trim_prompt_history(messages, budget) == pair_and_follow_up
+
+
+@pytest.mark.parametrize(
+    ("pair_tokens", "excerpt_budget", "first_text", "keep_pair"),
+    [
+        pytest.param(8, 16, "Error", True, id="exactly-half"),
+        pytest.param(9, 16, "Error", False, id="over-half"),
+        pytest.param(2, 7, "Error", False, id="only-marker-would-fit"),
+        pytest.param(2, 8, "Error", True, id="one-log-token-fits"),
+        pytest.param(2, 8, "🔄", False, id="first-character-needs-two-tokens"),
+    ],
+)
+def test_single_oversized_result_shares_its_budget(
+    pair_tokens, excerpt_budget, first_text, keep_pair
+):
+    # "why" and each " fixed" use one token. The truncation marker uses five.
+    previous = HumanMessage(content="why")
+    answer = AIMessage(content=" fixed" * (pair_tokens - 1))
+    follow_up = HumanMessage(content="how?")
+    call = AIMessage(content="", tool_calls=[{"name": "log", "args": {}, "id": "log"}])
+    result = ToolMessage(content=first_text + " details" * 1000, tool_call_id="log")
+    encoding = tiktoken.get_encoding("cl100k_base")
+    call_tokens = len(encoding.encode_ordinary(str(call.tool_calls)))
+    budget = (
+        len(encoding.encode_ordinary(follow_up.content)) + call_tokens + excerpt_budget
+    )
+
+    history = trim_prompt_history([previous, answer, follow_up, call, result], budget)
+
+    assert history[:-1] == ([previous, answer] if keep_pair else []) + [follow_up, call]
+    excerpt = history[-1].content
+    assert excerpt.startswith(first_text) and excerpt.endswith("[truncated]")
+    assert (
+        sum(len(encoding.encode_ordinary(m.content)) for m in history) + call_tokens
+        <= budget
+    )
 
 
 def test_interrupted_turn_does_not_supply_a_router_decision_as_the_answer():
