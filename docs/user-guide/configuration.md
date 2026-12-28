@@ -83,7 +83,7 @@ The Final LLM reads the context and info retrieved and create the final response
 
 If you prefer you can set the same values for both.
 
-The supported providers are: "openai", "groq", "ollama", "anthropic".
+The supported providers are: "openai", "groq", "ollama", "anthropic", "github_copilot".
 
 ROUTER_LLM_API_KEY (if the provider doesn't require it) and ROUTER_LLM_TEMPERATURE are optional.
 
@@ -105,6 +105,43 @@ FINAL_LLM_MAX_TOKENS = "8000"
 
 LANGGRAPH_RECURSION_LIMIT = "10"
 ```
+
+### GitHub Copilot
+
+If you have a GitHub Copilot plan, the agent can use its models. You need a GitHub token, and the easiest way to get one is the [GitHub CLI](https://cli.github.com/):
+
+```bash
+gh auth login --no-expiring
+gh auth token
+```
+
+The second command prints a token that starts with `gho_`. Don't leave out `--no-expiring`: the backend can't renew tokens, so a normal login stops working after a few hours. Classic personal access tokens (`ghp_`) are not supported.
+
+Then set these vars:
+
+```bash
+ROUTER_LLM_PROVIDER="github_copilot"
+ROUTER_LLM_MODEL_NAME = "gpt-4.1"
+ROUTER_LLM_API_KEY = "gho_your-token"
+
+FINAL_LLM_PROVIDER="github_copilot"
+FINAL_LLM_MODEL_NAME = "gpt-4.1"
+FINAL_LLM_API_KEY = "gho_your-token"
+```
+
+You can leave the `*_LLM_BASE_URL` vars as they are, the backend ignores them for Copilot.
+
+WARNING: This token also gives access to your repositories, and everyone who uses the chatbot shares its Copilot usage. Don't use your personal account on a shared server.
+
+To see which models Copilot lists for your account, run:
+
+```bash
+curl -H "Authorization: Bearer gho_your-token" https://api.githubcopilot.com/models
+```
+
+Some of them may not be in your plan and fail with `model_not_supported`. Models that only have `/responses` in `supported_endpoints` may not work either.
+
+GitHub doesn't document this API for other apps, so it can change without notice.
 
 ## Postgresql 
 

@@ -50,5 +50,15 @@ def get_llm_client(
             stop=[],
         )
 
+    elif provider == "github_copilot":
+        from langchain_openai import ChatOpenAI
+
+        return ChatOpenAI(
+            model=model_name,
+            api_key=SecretStr(api_key),
+            base_url="https://api.githubcopilot.com",
+            temperature=temperature,
+        )
+
     else:
         raise ValueError(f"Unsupported AI provider: {provider}")
