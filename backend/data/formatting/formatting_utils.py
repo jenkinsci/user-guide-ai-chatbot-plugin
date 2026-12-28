@@ -45,6 +45,6 @@ def extract_code_blocks(soup, tag, placeholder_template: str, index_start=0):
     code_blocks = []
     for i, code_block in enumerate(soup.find_all(tag), index_start):
         placeholder = placeholder_template.format(i)
-        code_blocks.append(code_block.get_text(strip=True))
+        code_blocks.append(code_block.get_text().strip())
         code_block.replace_with(NavigableString(placeholder))
     return code_blocks

@@ -128,3 +128,19 @@ def test_extract_code_blocks_with_custom_index_start():
     modified_html = str(soup)
     assert "BLOCK_ID_10" in modified_html
     assert "BLOCK_ID_11" in modified_html
+
+
+def test_extract_code_blocks_preserves_whitespace_in_highlighted_html():
+    html = (
+        "<pre><span>jenkins</span>:\n"
+        "  <span>securityRealm</span>:\n"
+        "    <span>ldap</span>:\n"
+        "      <span>server</span>: <span>ldap.acme.org</span></pre>"
+    )
+    soup = BeautifulSoup(html, "lxml")
+
+    extracted_blocks = extract_code_blocks(soup, "pre", "X{}")
+
+    assert extracted_blocks == [
+        "jenkins:\n  securityRealm:\n    ldap:\n      server: ldap.acme.org"
+    ]
