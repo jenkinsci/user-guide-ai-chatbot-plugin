@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState, useRef } from "react";
+import React, { useEffect, useState } from "react";
 import { ChatPlaceholder } from "./ChatPlaceholder/ChatPlaceholder";
 import ChatContent from "./ChatContent/ChatContent";
 import ChatFooter from "./ChatFooter/ChatFooter";
@@ -18,6 +18,10 @@ interface ChatViewProps {
 
 const QA_PAIR_LIMIT = 10;
 
+function initialHistoryPage(chatId: number | null) {
+  return { chatId, offset: 0, loading: chatId !== null, hasMoreOlder: chatId !== null };
+}
+
 export default function ChatView({
   activeChatId,
   onCreateChat,
@@ -25,22 +29,29 @@ export default function ChatView({
   const [messages, setMessages] = useState<QAPairEntity[]>([]);
   const [isBotAnswering, setIsBotAnswering] = useState<boolean>(false);
   const [inputValue, setInputValue] = useState<string>("");
-  const [loading, setLoading] = useState<boolean>(false);
-  const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
-  const [offset, setOffset] = useState<number>(0);
+  const [historyPage, setHistoryPage] = useState(() =>
+    initialHistoryPage(activeChatId),
+  );
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [contextUploads, setContextUploads] = useState(
+    () => new Map<number | null, "uploading" | Date>(),
+  );
 
-  const skipResetRef = useRef(false);
+  if (historyPage.chatId !== activeChatId) {
+    setHistoryPage(initialHistoryPage(activeChatId));
+    setMessages([]);
+  }
 
-  const fetchMessages = useCallback(
-    async (pairOffset: number) => {
-      setLoading(true);
+  useEffect(() => {
+    if (!historyPage.loading || historyPage.chatId === null) return;
+    let ignore = false;
 
+    const fetchMessages = async () => {
       try {
         const response = await apiCall({
           method: "GET",
-          path: `chats/${activeChatId}?limit=${QA_PAIR_LIMIT}&offset=${pairOffset}`,
+          path: `chats/${historyPage.chatId}?limit=${QA_PAIR_LIMIT}&offset=${historyPage.offset}`,
         });
 
         if (!response.ok) {
@@ -48,6 +59,7 @@ export default function ChatView({
         }
 
         const data = await response.json();
+        if (ignore) return;
 
         const newMessages = data["items"]
           .map(
@@ -61,56 +73,34 @@ export default function ChatView({
           )
           .reverse();
 
-        if (newMessages.length < QA_PAIR_LIMIT) {
-          setHasMoreOlder(false);
-        }
-
-        setOffset((old) => old + QA_PAIR_LIMIT);
-
-        setMessages((old) => {
-          const newState = [...newMessages, ...old];
-          return newState;
+        setMessages((old) => [...newMessages, ...old]);
+        setHistoryPage({
+          ...historyPage,
+          offset: historyPage.offset + QA_PAIR_LIMIT,
+          hasMoreOlder: newMessages.length === QA_PAIR_LIMIT,
+          loading: false,
         });
       } catch (error) {
+        if (ignore) return;
         console.error("Failed to fetch older messages:", error);
         setErrorMessage("Failed to load chat history. Please try again.");
-      } finally {
-        setLoading(false);
+        setHistoryPage({ ...historyPage, loading: false });
       }
-    },
-    [activeChatId],
-  );
-
-  const onLoadOlder = () => fetchMessages(offset);
-
-  useEffect(() => {
-    if (!activeChatId) {
-      setMessages([]);
-      setOffset(0);
-      setHasMoreOlder(true);
-      return;
-    }
-
-    if (skipResetRef.current) {
-      skipResetRef.current = false;
-      return;
-    }
-
-    const initialFetch = async () => {
-      setMessages([]);
-      setOffset(0);
-      setHasMoreOlder(true);
-      await fetchMessages(0);
     };
 
-    initialFetch();
+    void fetchMessages();
+    return () => {
+      ignore = true;
+    };
+  }, [historyPage]);
 
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeChatId]);
+  const onLoadOlder = () => {
+    setHistoryPage((page) =>
+      page.hasMoreOlder && !page.loading ? { ...page, loading: true } : page,
+    );
+  };
 
   const createChat = async (title: string) => {
-    skipResetRef.current = true; // Alziamo la bandierina protettiva
-    setHasMoreOlder(false);
     setMessages([]); // Svuotiamo preventivamente lo stato
 
     const response = await apiCall({
@@ -128,6 +118,12 @@ export default function ChatView({
     const data = await response.json();
     const newChat = new ChatEntity(data);
 
+    setHistoryPage({
+      chatId: newChat.id,
+      offset: 0,
+      loading: false,
+      hasMoreOlder: false,
+    });
     onCreateChat(newChat);
     return newChat.id;
   };
@@ -299,29 +295,39 @@ export default function ChatView({
   };
 
   const onUploadContext = async () => {
+    let chatId = activeChatId;
+    setContextUploads((uploads) => new Map(uploads).set(activeChatId, "uploading"));
     try {
-      let newChatId;
-      if (!activeChatId) {
+      if (chatId === null) {
         const rootElement = document.getElementById("jenkins-ai-chatbot-root");
         const currentPageName =
           rootElement?.getAttribute("data-current-screen") || "";
-        newChatId = await createChat("Debugging in " + currentPageName);
+        const newId = await createChat("Debugging in " + currentPageName);
+        chatId = newId;
+        setContextUploads((uploads) => {
+          const next = new Map(uploads);
+          next.delete(null);
+          return next.set(newId, "uploading");
+        });
       }
 
-      const chatId = newChatId || activeChatId;
-
-      const response = await apiCall({
+      const targetId = chatId;
+      await apiCall({
         method: "POST",
-        path: `context/${chatId}`,
+        path: `context/${targetId}`,
         payload: {},
       });
+      const completedAt = new Date();
+      setContextUploads((uploads) => new Map(uploads).set(targetId, completedAt));
     } catch (error) {
+      setContextUploads((uploads) => {
+        const next = new Map(uploads);
+        next.delete(chatId);
+        return next;
+      });
       console.log(error);
       setErrorMessage("Failed to upload context. Please try again.");
-      return false;
     }
-
-    return true;
   };
 
   const handleCloseError = () => {
@@ -345,13 +351,14 @@ export default function ChatView({
           isBotReasoning={isBotReasoning}
           onEditMessage={onEditMessage}
           onRetryMessage={onRetryMessage}
-          isLoadingOlder={loading}
-          hasMoreOlder={hasMoreOlder}
+          isLoadingOlder={historyPage.loading}
+          hasMoreOlder={historyPage.hasMoreOlder}
           onLoadOlder={onLoadOlder}
         />
       )}
       <ChatFooter
         activeChatId={activeChatId}
+        uploadState={contextUploads.get(activeChatId)}
         onSendMessage={(prompt) => onSendMessage(prompt)}
         onUploadContext={onUploadContext}
         inputValue={inputValue}
