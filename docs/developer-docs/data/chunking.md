@@ -21,7 +21,7 @@ These functions handle the extraction and re-association of code blocks that wer
 
 ## Chunking and Retrieval Strategy
 
-Documents are split into chunks of at most 500 characters. The chunking and retrieval strategy differs between sources:
+Documents are initially split with a chunk size of 500 characters. If contextual retrieval is enabled, additional context is prepended, so stored chunks can exceed this size. The chunking and retrieval strategy differs between sources:
 
 *   **`jenkins_docs`** and **`plugin_docs`** (Hybrid window retrieval): Chunked with an approximate overlap of 100 characters. During retrieval time, the overlap is removed and Window Retrieval is applied so that the *n* previous and *n* next chunks (*n* = 3) are fetched, giving the LLM clean text.
 *   **`discourse_topics`** and **`reddit_threads`** (Parent-child retrieval): Chunked without overlap. At retrieval time, Parent-child Retrieval is applied. 
