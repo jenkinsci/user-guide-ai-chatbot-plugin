@@ -178,13 +178,25 @@ async def test_retrieve_chunk_context_restores_indentation_for_partial_window(
     hit = Document(
         page_content=page.payload["page_content"], metadata=page.payload["metadata"]
     )
-    monkeypatch.setattr(
-        tools,
-        "get_with_metadata",
-        Mock(side_effect=[([page], None), (cb_records, None)]),
+    queries = []
+
+    def fake_get_with_metadata(payload_filter=None, limit=None):
+        queries.append((payload_filter, limit))
+        return ([page], None) if len(queries) == 1 else (cb_records, None)
+
+    monkeypatch.setattr(tools, "get_with_metadata", fake_get_with_metadata)
+
+    text, returned_blocks = await tools.retrieve_chunk_context(
+        hit, "window", ("CB_J_DOC_N_0", 6)
     )
 
-    text, returned_blocks = await tools.retrieve_chunk_context(hit, "window", None)
+    # A direct hit on chunk 6 requests the surrounding window 4-8.
+    direct_filter = queries[1][0].should[0]
+    assert direct_filter.must[0].match.value == "CB_J_DOC_N_0"
+    assert (
+        direct_filter.must[1].range.gte,
+        direct_filter.must[1].range.lte,
+    ) == (4, 8)
 
     assert returned_blocks[0].splitlines()[0].startswith("    echo '4-")
     assert all(line.startswith("    ") for line in returned_blocks[0].splitlines())
