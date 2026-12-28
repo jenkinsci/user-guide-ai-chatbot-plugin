@@ -224,9 +224,11 @@ async def retrieve_chunk_context(
             ordered_cb_chunks = sorted(
                 cb_chunks, key=lambda x: x.metadata["chunk_index"]
             )
-            cb_full_text = "\n".join(
-                [chunk.page_content for chunk in ordered_cb_chunks]
-            )
+            cb_full_text = ordered_cb_chunks[0].page_content
+            for cb_chunk in ordered_cb_chunks[1:]:
+                # Older indexes do not store the separator, so keep the newline fallback.
+                separator = cb_chunk.metadata.get("separator_before", "\n")
+                cb_full_text += separator + cb_chunk.page_content
 
             cb_index = str(ordered_cb_chunks[0].metadata.get("cb_index"))
             cb_index_to_text[cb_index] = cb_full_text
