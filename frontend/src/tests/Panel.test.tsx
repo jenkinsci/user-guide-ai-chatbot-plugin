@@ -157,3 +157,36 @@ test("keeps the newly selected chat open when deletion of the previous chat fini
     payload: { chat_id: chatB.id, content: prompt },
   });
 });
+
+test("moves a chat to the top of the history after a new message", async () => {
+  const newerChat = {
+    ...savedChat,
+    id: 2,
+    title: "Newer chat",
+    updated_at: "2026-06-08T10:00:00Z",
+  };
+  mockApiResponses([
+    [
+      "GET chats?limit=20&offset=0",
+      Response.json({ items: [newerChat, savedChat] }),
+    ],
+    ["GET chats/1?limit=10&offset=0", Response.json({ items: [] })],
+    ["GET context/1/last-upload", Response.json({ last_upload_at: null })],
+    ["POST messages/send", new Response('data: {"content":"New reply"}\n')],
+  ]);
+  renderPanel();
+
+  const firstChat = () =>
+    screen.getAllByRole("button", { name: "Chat History Item" })[0].textContent;
+
+  fireEvent.click(screen.getByTitle("Open History Button"));
+  await screen.findByText(savedChat.title);
+  expect(firstChat()).toContain(newerChat.title);
+
+  fireEvent.click(screen.getByText(savedChat.title));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Hello" } });
+  fireEvent.click(screen.getByTitle("Send message"));
+  await screen.findByText("New reply");
+
+  expect(firstChat()).toContain(savedChat.title);
+});

@@ -14,6 +14,7 @@ import { readStreamLines } from "./readStreamLines";
 interface ChatViewProps {
   activeChatId: number | null;
   onCreateChat: (chat: ChatEntity) => void;
+  onMessageSent: (chatId: number) => void;
 }
 
 const QA_PAIR_LIMIT = 10;
@@ -21,6 +22,7 @@ const QA_PAIR_LIMIT = 10;
 export default function ChatView({
   activeChatId,
   onCreateChat,
+  onMessageSent,
 }: ChatViewProps) {
   const [messages, setMessages] = useState<QAPairEntity[]>([]);
   const [isBotAnswering, setIsBotAnswering] = useState<boolean>(false);
@@ -186,6 +188,8 @@ export default function ChatView({
       if (!response.ok) {
         throw new Error(`HTTP Error: ${response.status}`);
       }
+
+      onMessageSent(chatId!);
 
       if (!response.body) {
         throw new Error("ReadableStream is not supported.");
