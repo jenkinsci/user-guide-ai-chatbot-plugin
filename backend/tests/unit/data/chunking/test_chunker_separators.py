@@ -1,6 +1,8 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from langchain_core.documents import Document
+
 from data.chunking.chunker import find_chunk_separators, process_doc_list
 from data.formatting.jenkins_docs_formatter import process_page
 
@@ -46,3 +48,20 @@ def test_split_code_blocks_without_gap_store_empty_separator():
         for chunk in chunks[1:]
     )
     assert joined == code
+
+
+def test_overlapping_prose_chunks_do_not_store_separators():
+    prose = (
+        "Jenkins pipeline documentation paragraph with useful details. " * 80
+    ).strip()
+    doc = Document(
+        page_content=prose,
+        metadata={"parent_id": "J_DOC", "data_source": "jenkins_docs"},
+        id="J_DOC",
+    )
+
+    with TemporaryDirectory() as tmp:
+        chunks, _ = process_doc_list([doc], "jenkins_docs", Path(tmp))
+
+    assert len(chunks) > 1
+    assert all("separator_before" not in chunk.metadata for chunk in chunks)

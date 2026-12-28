@@ -224,7 +224,13 @@ async def retrieve_chunk_context(
             ordered_cb_chunks = sorted(
                 cb_chunks, key=lambda x: x.metadata["chunk_index"]
             )
-            cb_full_text = ordered_cb_chunks[0].page_content
+            # A window can start partway through a code block; recover only the
+            # indentation of its first line from the separator before that chunk.
+            first_separator = ordered_cb_chunks[0].metadata.get("separator_before", "")
+            first_prefix = (
+                first_separator.rsplit("\n", 1)[-1] if "\n" in first_separator else ""
+            )
+            cb_full_text = first_prefix + ordered_cb_chunks[0].page_content
             for cb_chunk in ordered_cb_chunks[1:]:
                 # Older indexes do not store the separator, so keep the newline fallback.
                 separator = cb_chunk.metadata.get("separator_before", "\n")

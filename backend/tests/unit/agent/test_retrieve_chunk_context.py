@@ -1,3 +1,5 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
 import pytest
@@ -5,6 +7,8 @@ from langchain_core.documents import Document
 from qdrant_client.models import Record
 
 from agent.tools import tools
+from data.chunking.chunker import process_doc_list
+from data.formatting.jenkins_docs_formatter import process_page
 
 
 def _record(record_id, page_content, metadata):
@@ -143,3 +147,45 @@ async def test_retrieve_chunk_context_uses_newline_fallback_for_old_indexes(
 
     assert blocks == ["first line\nsecond line"]
     assert text == "Deploy\nfirst line\nsecond line"
+
+
+@pytest.mark.asyncio
+async def test_retrieve_chunk_context_restores_indentation_for_partial_window(
+    monkeypatch,
+):
+    code = "\n".join(f"    echo '{i}-" + "x" * 280 + "'" for i in range(8)).strip()
+    _, blocks = process_page("/doc/pipeline/", f"<pre>{code}</pre>", {})
+    with TemporaryDirectory() as tmp:
+        chunks, _ = process_doc_list(blocks, "code_blocks", Path(tmp))
+
+    # A direct hit on chunk 6 returns the window of chunks 4-7.
+    window = chunks[4:8]
+    page = _record(
+        1,
+        "Run this\n[[CODE_BLOCK_0]]",
+        {
+            "parent_id": "J_DOC",
+            "data_source": "jenkins_docs",
+            "chunk_index": 0,
+            "total_chunks": 1,
+            "cb_ids": ["CB_J_DOC_N_0"],
+        },
+    )
+    cb_records = [
+        _record(i + 2, chunk.page_content, chunk.metadata)
+        for i, chunk in enumerate(window)
+    ]
+    hit = Document(
+        page_content=page.payload["page_content"], metadata=page.payload["metadata"]
+    )
+    monkeypatch.setattr(
+        tools,
+        "get_with_metadata",
+        Mock(side_effect=[([page], None), (cb_records, None)]),
+    )
+
+    text, returned_blocks = await tools.retrieve_chunk_context(hit, "window", None)
+
+    assert returned_blocks[0].splitlines()[0].startswith("    echo '4-")
+    assert all(line.startswith("    ") for line in returned_blocks[0].splitlines())
+    assert text.startswith("Run this\n    echo '4-")

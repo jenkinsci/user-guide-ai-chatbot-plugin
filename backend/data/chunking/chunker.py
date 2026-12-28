@@ -143,7 +143,9 @@ def find_chunk_separators(content: str, fragments: list[str]) -> list[str]:
 
 
 def process_doc(
-    doc: Document, text_splitter: RecursiveCharacterTextSplitter
+    doc: Document,
+    text_splitter: RecursiveCharacterTextSplitter,
+    store_separators: bool = False,
 ) -> tuple[list[Document], list[str]]:
     """
     Process a specific Document and returns a chunk list the chunk id list
@@ -157,7 +159,11 @@ def process_doc(
 
     text_fragments = text_splitter.split_text(doc.page_content)
     total_chunks = len(text_fragments)
-    separators = find_chunk_separators(doc.page_content, text_fragments)
+    separators = (
+        find_chunk_separators(doc.page_content, text_fragments)
+        if store_separators
+        else []
+    )
 
     for current_index, text_fragment in enumerate(text_fragments):
 
@@ -168,7 +174,7 @@ def process_doc(
             "total_chunks": total_chunks,
             "parent_id": doc.id,
         }
-        if current_index > 0:
+        if store_separators and current_index > 0:
             chunk_metadata["separator_before"] = separators[current_index - 1]
 
         chunk_id = CHUNK_ID_TEMPLATE.format(doc.id, current_index)
@@ -223,7 +229,9 @@ def process_doc_list(
 
     for doc in documents:
         # Splitting document in chunks
-        chunks, c_ids = process_doc(doc, text_splitter)
+        chunks, c_ids = process_doc(
+            doc, text_splitter, store_separators=source == "code_blocks"
+        )
         updated_chunks = chunks
 
         if source != "code_blocks":
