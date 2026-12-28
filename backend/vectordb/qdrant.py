@@ -26,8 +26,10 @@ def get_embedding_tokenizer():
     Returns the dense embedding model's tokenizer and how many text tokens the model reads.
     """
     model = DENSE_EMBEDDINGS._client
+    # Some models don't report a limit, so fall back to a small one that is safe
+    max_seq_length = model.max_seq_length or 256
     special_tokens = model.tokenizer.num_special_tokens_to_add()
-    return model.tokenizer, model.max_seq_length - special_tokens
+    return model.tokenizer, max_seq_length - special_tokens
 
 
 @ttl_cache(maxsize=1, ttl=TTL_QDRANT_CACHE - 1)
