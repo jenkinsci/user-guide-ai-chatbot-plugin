@@ -90,11 +90,18 @@ def test_format_workspace_tree():
     )
 
 
-def test_format_workspace_tree_empty_workspace():
-    workspaces = [{"workspaceId": "ws-1", "node": "built-in", "tree": {}}]
+@pytest.mark.parametrize(
+    "tree, expected_message",
+    [
+        ({}, "[Empty workspace]"),
+        ({"name": "job", "type": "directory", "children": []}, "[No files found]"),
+    ],
+)
+def test_format_workspace_tree_empty_workspace(tree, expected_message):
+    workspaces = [{"workspaceId": "ws-1", "node": "built-in", "tree": tree}]
 
     assert format_workspace_tree(workspaces) == (
-        "=== Workspace ID: ws-1 (Node: built-in) ===\n  [Empty workspace]"
+        f"=== Workspace ID: ws-1 (Node: built-in) ===\n  {expected_message}"
     )
 
 
