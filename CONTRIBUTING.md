@@ -30,8 +30,8 @@ The [Developer Docs](https://jenkinsci.github.io/user-guide-ai-chatbot-plugin/de
 | Docker | any recent, with Compose | `docker compose version` |
 
 ## Notes by Operating System
-- **Windows:** use native Windows CPython for the backend. In PowerShell, run `(Get-Command python).Source` to see which interpreter will run. MSYS2/MinGW Python creates `.venv\bin\python.exe`, but `run.py install` expects `.venv\Scripts\python.exe` and fails with `[WinError 2]`.
-  If `python` points to MSYS2/MinGW, run `py -3.13 run.py install` from `backend` if you have the Python launcher and native Python 3.13 installed. You can also use the full path to a supported native interpreter, for example `& 'C:\path\to\python.exe' run.py install`.
+- **Windows:** use native Windows CPython 3.12, 3.13, or 3.14 for the backend. In PowerShell, run `(Get-Command python).Source` to check the interpreter path and `python --version` to check its version. MSYS2/MinGW Python creates `.venv\bin\python.exe`, but `run.py install` expects `.venv\Scripts\python.exe` and fails with `[WinError 2]`.
+  If `python` points to MSYS2/MinGW or an unsupported version, run `py -0` to list the versions available through the Python launcher. Pick an installed native version from the supported range. For example, if 3.12 is listed, run `py -3.12 run.py install` from `backend`. If the launcher is unavailable, use the full path to a supported native interpreter, for example `& 'C:\path\to\python.exe' run.py install`.
   Docker Desktop needs the WSL 2 backend. CI builds on Windows too, so if something breaks only on Windows you can feel free to open an issue.
 - **macOS:** `python3` may be the only command available. Docker Desktop or Colima both work.
 - **Linux:** add your user to the `docker` group, or every Docker command will need `sudo`.
