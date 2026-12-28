@@ -219,6 +219,26 @@ def test_none_and_nan_scores_default_to_zero(monkeypatch):
     assert [item["score"] for item in result] == [0.5, 0.0, 0.0]
 
 
+def test_infinite_scores_default_to_zero(monkeypatch):
+    docs = _sample_docs()
+    monkeypatch.setattr(reranker, "RERANKER_PROVIDER", "cohere")
+    monkeypatch.setattr(reranker, "RERANKER_BASE_URL", "https://api.example.com")
+
+    payload = {
+        "results": [
+            {"index": 0, "relevance_score": float("inf")},
+            {"index": 1, "relevance_score": float("-inf")},
+            {"index": 2, "relevance_score": 0.5},
+        ]
+    }
+
+    with patch("agent.reranker.requests.post", return_value=_make_response(payload)):
+        result = reranker.get_reranked_documents("query", docs)
+
+    assert [item["index"] for item in result] == [2, 0, 1]
+    assert [item["score"] for item in result] == [0.5, 0.0, 0.0]
+
+
 def test_fetch_from_vectordb_falls_back_on_empty_rerank_result(monkeypatch):
     docs = _sample_docs()
     monkeypatch.setattr(tools_module, "ENABLE_RERANKING", True)

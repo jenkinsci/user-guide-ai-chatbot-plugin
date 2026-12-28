@@ -24,7 +24,7 @@ def _normalize_score(raw_score: Any) -> float:
     if (
         isinstance(raw_score, bool)
         or not isinstance(raw_score, (int, float))
-        or math.isnan(raw_score)
+        or not math.isfinite(raw_score)
     ):
         return 0.0
     return float(raw_score)
