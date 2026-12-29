@@ -45,6 +45,8 @@ def extract_code_blocks(soup, tag, placeholder_template: str, index_start=0):
     code_blocks = []
     for i, code_block in enumerate(soup.find_all(tag), index_start):
         placeholder = placeholder_template.format(i)
-        code_blocks.append(code_block.get_text(strip=True))
+        # Highlighted code is split into many tags, so strip=True would join the pieces
+        # without their spaces. Only blank lines around the block are removed.
+        code_blocks.append(code_block.get_text().strip("\n"))
         code_block.replace_with(NavigableString(placeholder))
     return code_blocks
