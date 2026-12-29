@@ -4,6 +4,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from ..tools.common import read_json_file, write_json_file
 from .chunking_utils import assign_code_blocks_to_chunks
 from pathlib import Path
+import glob
 import os
 from uuid import uuid5, NAMESPACE_DNS
 import re
@@ -86,9 +87,14 @@ def bind_chunks_to_code_blocks(
     # the code blocks of every document whose id starts with this one.
     cb_name_pattern = re.compile(CODE_BLOCK_FILE_NAME_PATTERN.format(re.escape(doc_id)))
 
+    # glob.escape keeps the glob in step with the regex above: without it a
+    # document id holding a glob metacharacter ("[", "*", "?") is read as a
+    # pattern and the document's own files are passed over.
     cb_files = [
         file
-        for file in code_blocks_dir.glob(CODE_BLOCK_FILE_GLOB.format(doc_id))
+        for file in code_blocks_dir.glob(
+            CODE_BLOCK_FILE_GLOB.format(glob.escape(doc_id))
+        )
         if file.is_file()
     ]
 

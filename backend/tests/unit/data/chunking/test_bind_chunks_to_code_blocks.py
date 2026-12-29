@@ -103,3 +103,16 @@ def test_unrelated_file_names_are_ignored(tmp_path):
     bound_chunks = bind_chunks_to_code_blocks([chunk], BOOK_PAGE_ID, tmp_path)
 
     assert bound_chunks[0].metadata["cb_ids"] == [f"CB_{BOOK_PAGE_ID}_N_0"]
+
+
+def test_glob_metacharacter_in_document_id_binds_its_code_block(tmp_path):
+    """A "[" in the id is matched literally, not read as a glob character class."""
+    bracketed_id = "J_-DOC-BOOK-[V1]"
+    save_code_block(tmp_path, bracketed_id, 0, "java -jar jenkins.war")
+
+    chunk = chunk_of(bracketed_id, 0)
+
+    bound_chunks = bind_chunks_to_code_blocks([chunk], bracketed_id, tmp_path)
+
+    assert bound_chunks[0].metadata["cb_ids"] == [f"CB_{bracketed_id}_N_0"]
+    assert related_id_of(tmp_path, bracketed_id, 0) == chunk.id
