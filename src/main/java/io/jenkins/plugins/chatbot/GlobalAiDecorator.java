@@ -92,21 +92,49 @@ public class GlobalAiDecorator extends PageDecorator {
         }
 
         String[] segments = path.split("/");
-
         java.util.List<String> jobParts = new java.util.ArrayList<>();
-        for (int i = 0; i < segments.length; i++) {
-            if ("job".equals(segments[i]) && i + 1 < segments.length) {
-                String jobPart = segments[i + 1];
-                if (!jobPart.isEmpty()) {
-                    jobParts.add(jobPart);
-                    // Only keep a build number attached to the innermost job segment.
-                    result[1] = null;
-                    if (i + 2 < segments.length && segments[i + 2].matches("\\d+")) {
-                        result[1] = segments[i + 2];
+
+        int i = 0;
+        while (i < segments.length) {
+            String segment = segments[i];
+            if (segment.isEmpty()) {
+                i++;
+                continue;
+            }
+
+            if ("view".equals(segment)) {
+                // Consume /view/<name> so a view named "job" is not treated as a job delimiter.
+                i += 2;
+                continue;
+            }
+
+            if ("job".equals(segment)) {
+                if (i + 1 >= segments.length || segments[i + 1].isEmpty()) {
+                    break;
+                }
+
+                jobParts.add(segments[i + 1]);
+                i += 2;
+
+                // Stop parsing once the job hierarchy reaches a build number or non-job page suffix.
+                if (i < segments.length && !segments[i].isEmpty()) {
+                    String next = segments[i];
+                    if (next.matches("\\d+")) {
+                        result[1] = next;
+                        break;
+                    }
+                    if (!"job".equals(next) && !"view".equals(next)) {
+                        break;
                     }
                 }
-                i++;
+                continue;
             }
+
+            if (!jobParts.isEmpty()) {
+                break;
+            }
+
+            i++;
         }
 
         if (!jobParts.isEmpty()) {
