@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 from langchain_core.documents import Document
 
@@ -45,6 +47,30 @@ def chunk_of(doc_id: str, *placeholder_indices: int) -> Document:
     )
 
 
+@pytest.fixture(params=["a_to_z", "z_to_a"])
+def directory_order(request, monkeypatch):
+    """Lists the code block folder in both directions.
+
+    Which file wins a collision depends on the order the filesystem returns the
+    folder in, so a test that only ever sees one order can pass against an
+    implementation that matches on a prefix. Every test below that involves two
+    documents runs under both orders.
+    """
+    unpatched_glob = Path.glob
+
+    def ordered_glob(self, pattern, *args, **kwargs):
+        return iter(
+            sorted(
+                unpatched_glob(self, pattern, *args, **kwargs),
+                key=lambda path: path.name,
+                reverse=request.param == "z_to_a",
+            )
+        )
+
+    monkeypatch.setattr(Path, "glob", ordered_glob)
+    return request.param
+
+
 @pytest.fixture
 def code_blocks_dir(tmp_path):
     """Two sibling pages, the longer id owning a code block the shorter one lacks."""
@@ -54,7 +80,7 @@ def code_blocks_dir(tmp_path):
     return tmp_path
 
 
-def test_binds_only_the_documents_own_code_blocks(code_blocks_dir):
+def test_binds_only_the_documents_own_code_blocks(code_blocks_dir, directory_order):
     """A placeholder index the document has no code block for binds nothing."""
     chunk = chunk_of(BOOK_PAGE_ID, 1)
 
@@ -64,7 +90,9 @@ def test_binds_only_the_documents_own_code_blocks(code_blocks_dir):
     assert related_id_of(code_blocks_dir, INSTALL_PAGE_ID, 1) is None
 
 
-def test_prefixed_sibling_does_not_shadow_the_documents_code_block(code_blocks_dir):
+def test_prefixed_sibling_does_not_shadow_the_documents_code_block(
+    code_blocks_dir, directory_order
+):
     """Index 0 resolves to this document's snippet, not to the sibling's."""
     chunk = chunk_of(BOOK_PAGE_ID, 0)
 
@@ -75,7 +103,7 @@ def test_prefixed_sibling_does_not_shadow_the_documents_code_block(code_blocks_d
     assert related_id_of(code_blocks_dir, INSTALL_PAGE_ID, 0) is None
 
 
-def test_longer_id_still_binds_its_own_code_blocks(code_blocks_dir):
+def test_longer_id_still_binds_its_own_code_blocks(code_blocks_dir, directory_order):
     """The document with the longer id is unaffected by the stricter match."""
     chunk = chunk_of(INSTALL_PAGE_ID, 0, 1)
 
