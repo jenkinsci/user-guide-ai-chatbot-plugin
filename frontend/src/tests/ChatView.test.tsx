@@ -7,6 +7,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useState } from "react";
 import { apiCall, ApiError } from "../api/api";
 import ChatView from "../components/Panel/ChatView/ChatView";
 
@@ -21,7 +22,7 @@ const PAGE_SIZE = 10;
 let turnIds: number[];
 let isAnswering: boolean;
 let failHistory: boolean;
-let stopError: ApiError;
+let stopError: ApiError | undefined;
 
 const range = (first: number, last: number) =>
   Array.from({ length: last - first + 1 }, (_, i) => first + i);
@@ -47,11 +48,15 @@ function historyPage(path: string) {
 beforeEach(() => {
   HTMLElement.prototype.scrollIntoView = vi.fn();
   failHistory = false;
+  stopError = undefined;
   isAnswering = false;
   vi.mocked(apiCall).mockImplementation(async ({ method, path }) => {
     if (path.startsWith("context/"))
       return Response.json({ last_upload_at: null });
-    if (method === "POST" && path.startsWith("chats/1/stop")) throw stopError;
+    if (method === "POST" && path.startsWith("chats/1/stop")) {
+      if (stopError) throw stopError;
+      return Response.json({ stopped: true });
+    }
     if (path.startsWith("messages/")) throw new ApiError(404);
     if (method === "GET" && path.startsWith("chats/1?")) {
       if (failHistory) throw new ApiError(500);
@@ -71,9 +76,24 @@ const shownTurnIds = () =>
     .queryAllByText(/^Question \d+\.$/)
     .map((element) => Number(element.textContent!.match(/\d+/)![0]));
 
+// Holds the draft like Panel does
+function TestChatView({ activeChatId }: { activeChatId: number | null }) {
+  const [draft, setDraft] = useState("");
+  return (
+    <ChatView
+      activeChatId={activeChatId}
+      onCreateChat={vi.fn()}
+      inputValue={draft}
+      setInputValue={setDraft}
+      onSendFailedAfterLeaving={vi.fn()}
+    />
+  );
+}
+
 async function openChat() {
-  render(<ChatView activeChatId={1} onCreateChat={vi.fn()} />);
+  const view = render(<TestChatView activeChatId={1} />);
   await waitFor(() => expect(shownTurnIds()).toHaveLength(PAGE_SIZE));
+  return view;
 }
 
 async function loadOlder(expectedTurns: number) {
@@ -93,6 +113,25 @@ test("load older skips no turns after another tab edited the chat", async () => 
 
   expect(shownTurnIds()).toEqual(range(1, 30));
 });
+
+test.each(["poll", "stop", "answer_failed"])(
+  "keeps the expanded history when a remote answer ends via %s",
+  async (outcome) => {
+    turnIds = range(1, 30);
+    isAnswering = true;
+    await openChat();
+    await loadOlder(20);
+
+    isAnswering = false;
+    if (outcome === "answer_failed") stopError = new ApiError(500, outcome);
+    if (outcome !== "poll") fireEvent.click(screen.getByTitle("Stop answer"));
+
+    await waitFor(() => expect(screen.queryByTitle("Stop answer")).toBeNull(), {
+      timeout: 4000,
+    });
+    expect(shownTurnIds()).toEqual(range(11, 30));
+  },
+);
 
 test("a failed stop keeps the loaded turns", async () => {
   turnIds = range(1, 30);
@@ -167,6 +206,26 @@ test.each([false, true])(
 
     fireEvent.click(dismiss);
     expect(screen.queryByText("My edit")).toBeNull();
+  },
+);
+
+test.each([false, true])(
+  "deleting a chat clears rejected edits (edit still pending: %s)",
+  async (pending) => {
+    turnIds = range(1, 10);
+    const view = await openChat();
+    fireEvent.click(screen.getAllByTitle("Edit Button")[6]);
+    fireEvent.change(screen.getByDisplayValue("Question 7."), {
+      target: { value: "Rejected text" },
+    });
+    replaceTurn7Elsewhere(false);
+    fireEvent.click(screen.getByTitle("Confirm Edit Button"));
+    if (!pending) await screen.findByText("Rejected text");
+
+    // Panel keeps this view mounted. Delete before or after the 404 arrives.
+    view.rerender(<TestChatView activeChatId={null} />);
+    await screen.findByTitle("Send message");
+    expect(screen.queryByText("Rejected text")).toBeNull();
   },
 );
 

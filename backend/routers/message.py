@@ -258,6 +258,11 @@ async def answer_question(
 
     await save_answer(run.qa_pair_id, final_answer)
 
+    # The agent can report a failure as answer text without raising.
+    if run.failed:
+        run.fail()
+        return
+
     # Send a final termination event to close the frontend connection cleanly
     run.emit({"event": "stopped" if stopped else "done"})
 

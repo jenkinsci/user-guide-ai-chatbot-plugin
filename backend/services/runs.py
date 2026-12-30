@@ -1,5 +1,6 @@
 import asyncio
 import weakref
+from collections import deque
 from typing import AsyncIterator, Awaitable, Callable
 
 
@@ -84,6 +85,9 @@ class ChatRuns:
 
     def __init__(self) -> None:
         self._runs: dict[int, ChatRun] = {}
+        # A targeted Stop may still be waiting for the lock when a run fails.
+        # Keep only recent IDs so completed runs and their streams can be freed.
+        self._recent_failures: deque[tuple[int, int]] = deque(maxlen=256)
         # Unused chat locks get garbage collected
         self._locks: weakref.WeakValueDictionary[int, asyncio.Lock] = (
             weakref.WeakValueDictionary()
@@ -128,6 +132,9 @@ class ChatRuns:
         await run.stop()
         return run
 
+    def recently_failed(self, chat_id: int, qa_pair_id: int) -> bool:
+        return (chat_id, qa_pair_id) in self._recent_failures
+
     async def shutdown(self) -> None:
         runs = list(self._runs.values())
         for run in runs:
@@ -143,6 +150,8 @@ class ChatRuns:
             print(f"[-] Run for chat {run.chat_id} failed: {error}")
             run.fail()
         finally:
+            if run.failed:
+                self._recent_failures.append((run.chat_id, run.qa_pair_id))
             if self._runs.get(run.chat_id) is run:
                 del self._runs[run.chat_id]
             run._close()

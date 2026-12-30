@@ -16,6 +16,10 @@ import { readStreamLines } from "./readStreamLines";
 interface ChatViewProps {
   activeChatId: number | null;
   onCreateChat: (chat: ChatEntity) => void;
+  inputValue: string;
+  setInputValue: React.Dispatch<React.SetStateAction<string>>;
+  // The user opened another chat before the server accepted the request
+  onSendFailedAfterLeaving: () => void;
 }
 
 const QA_PAIR_LIMIT = 10;
@@ -27,6 +31,9 @@ const STOP_ARM_MS = 600;
 export default function ChatView({
   activeChatId,
   onCreateChat,
+  inputValue,
+  setInputValue,
+  onSendFailedAfterLeaving,
 }: ChatViewProps) {
   const [messages, setMessages] = useState<QAPairEntity[]>([]);
   const [isBotAnswering, setIsBotAnswering] = useState<boolean>(false);
@@ -34,7 +41,6 @@ export default function ChatView({
   // e.g. after a reload in the middle of an answer
   const [isRemoteAnswering, setIsRemoteAnswering] = useState<boolean>(false);
   const isAnswering = isBotAnswering || isRemoteAnswering;
-  const [inputValue, setInputValue] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
   const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
 
@@ -171,9 +177,15 @@ export default function ChatView({
     [],
   );
 
+  // A poll or Stop may have started before the user loaded older turns.
+  const loadedPairCountRef = useRef(0);
+  useEffect(() => {
+    loadedPairCountRef.current = messages.length;
+  }, [messages.length]);
+
   // pairsToKeep keeps already loaded turns on screen
   const reloadMessages = useCallback(
-    async (chatId: number, pairsToKeep = QA_PAIR_LIMIT) => {
+    async (chatId: number, pairsToKeep = loadedPairCountRef.current) => {
       if (activeChatIdRef.current !== chatId) return false;
       fetchGenerationRef.current += 1;
       const reload = (async () => {
@@ -253,6 +265,8 @@ export default function ChatView({
   useEffect(() => {
     if (!activeChatId) {
       setMessages([]);
+      setRejectedEdits([]);
+      setFailedEdit(null);
       setHasMoreOlder(true);
       isRemoteAnsweringRef.current = false;
       setIsRemoteAnswering(false);
@@ -556,8 +570,20 @@ export default function ChatView({
         await reloadMessages(chatId!);
       }
     } catch (error) {
-      // The user opened another chat, so the answer is left to the server
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current) {
+        // The user opened another chat. An accepted answer is left to the server
+        if (accepted) return;
+        console.error("Failed to send after leaving the chat:", error);
+        // A retry has no new text, its question is still in the chat
+        const isRetry = request && editedQaPairId === undefined;
+        if (!isRetry) restoreDraft(prompt);
+        onSendFailedAfterLeaving();
+        return;
+      }
+
+      // Deleting the active chat keeps this view mounted. A late edit or
+      // retry failure must not restore the deleted chat's snapshot or text.
+      if (request && chatId !== activeChatIdRef.current) return;
 
       console.error("Error during message streaming:", error);
 

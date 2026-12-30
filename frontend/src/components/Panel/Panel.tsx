@@ -4,6 +4,7 @@ import Header from "./Header/Header";
 import type { ChatEntity } from "../../models/models";
 import ChatList from "./ChatList/ChatList";
 import ChatView from "./ChatView/ChatView";
+import ErrorBanner from "../ErrorBanner";
 
 interface ChatPanelProps {
   isOpen: boolean;
@@ -25,9 +26,13 @@ export default function Panel({
   // for it. A chat created by sending the first message keeps the same view.
   const [chatViewKey, setChatViewKey] = useState(0);
   const chatViewKeyRef = useRef(0);
+  // Kept here because opening another chat replaces the chat view
+  const [draft, setDraft] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const openChat = (chatId: number | null) => {
-    if (chatId !== activeChatId) {
+    // New Chat also starts a fresh view while the first chat is being created.
+    if (chatId === null || chatId !== activeChatId) {
       setActiveChatId(chatId);
       chatViewKeyRef.current += 1;
       setChatViewKey(chatViewKeyRef.current);
@@ -90,6 +95,11 @@ export default function Panel({
           key={chatViewKey}
           activeChatId={activeChatId}
           onCreateChat={(chat) => onCreateChat(chat, chatViewKey)}
+          inputValue={draft}
+          setInputValue={setDraft}
+          onSendFailedAfterLeaving={() =>
+            setErrorMessage("A message in another chat failed to send.")
+          }
         />
         <ChatList
           chats={chats}
@@ -99,6 +109,10 @@ export default function Panel({
           onSelectChat={handleSelectChat}
           onNewChat={handleNewChat}
           onChatDeleted={handleChatDeleted}
+        />
+        <ErrorBanner
+          message={errorMessage}
+          handleCloseError={() => setErrorMessage(null)}
         />
       </Box>
     </Drawer>

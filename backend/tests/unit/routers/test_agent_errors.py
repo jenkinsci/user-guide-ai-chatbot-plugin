@@ -9,7 +9,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 
 import agent.execute_agent as execute_agent
 import routers.message as message
-from services.runs import ChatRun
+from services.runs import ChatRuns
 
 CHAT_ID = 5
 
@@ -59,10 +59,17 @@ async def test_an_agent_error_shown_in_the_answer_fails_the_run(
     monkeypatch.setattr(message, "save_answer", save_answer)
     monkeypatch.setattr(message, "AsyncSessionLocal", AsyncMock)
 
-    run = ChatRun(CHAT_ID, 10)
-    await message.answer_question(run, "q", CHAT_ID, saver, None)
+    runs = ChatRuns()
+    run = runs.start(
+        CHAT_ID, 10, lambda run: message.answer_question(run, "q", CHAT_ID, saver, None)
+    )
+    await run.finished.wait()
 
     assert run.failed == (failure is not None)
     answer = save_answer.await_args.args[1]
     assert ("full answer" in answer) == (failure != "llm")
     assert ("System Error" in answer) == (failure is not None)
+
+    events = [event["event"] async for event in run.events()]
+    assert events[-1] == ("error" if failure else "done")
+    assert all(event in ("started", "chunk") for event in events[:-1])

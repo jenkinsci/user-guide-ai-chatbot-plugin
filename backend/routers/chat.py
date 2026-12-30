@@ -175,8 +175,14 @@ async def stop_answer(
     await release_connection(db_session)
     async with runs.lock(chat_id):
         run = await runs.stop(chat_id, qa_pair_id)
+        if run is not None:
+            failed = run.failed
+        else:
+            failed = qa_pair_id is not None and runs.recently_failed(
+                chat_id, qa_pair_id
+            )
 
-    if run is not None and run.failed:
+    if failed:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={
