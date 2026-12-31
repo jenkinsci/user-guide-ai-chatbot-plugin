@@ -1,8 +1,7 @@
 import pytest
 from langchain_core.documents import Document
+from data.chunking.chunker import CODE_BLOCK_PLACEHOLDER_PATTERN as PATTERN
 from data.chunking.chunking_utils import assign_code_blocks_to_chunks
-
-PATTERN = r"\[CODE_BLOCK_(\d+)\]"
 
 
 @pytest.fixture
@@ -20,13 +19,13 @@ def code_blocks_dict():
     [
         # 1. Single placeholder → one code block assigned
         (
-            "Intro text [CODE_BLOCK_0] end.",
+            "Intro text [[CODE_BLOCK_0]] end.",
             [["print('hello')"]],
             1,
         ),
         # 2. Multiple placeholders in one chunk → multiple code blocks, sorted by index
         (
-            "See [CODE_BLOCK_2] and [CODE_BLOCK_0] for details.",
+            "See [[CODE_BLOCK_2]] and [[CODE_BLOCK_0]] for details.",
             [["print('hello')", "def foo(): pass"]],
             1,
         ),
@@ -38,13 +37,13 @@ def code_blocks_dict():
         ),
         # 4. Duplicate placeholder → assigned only once (set deduplication)
         (
-            "Repeated [CODE_BLOCK_1] and again [CODE_BLOCK_1].",
+            "Repeated [[CODE_BLOCK_1]] and again [[CODE_BLOCK_1]].",
             [["x = 42"]],
             1,
         ),
         # 5. Out-of-range placeholder → skipped, chunk still produced with empty code_blocks
         (
-            "Reference to [CODE_BLOCK_99] which does not exist.",
+            "Reference to [[CODE_BLOCK_99]] which does not exist.",
             [[]],
             1,
         ),
@@ -82,7 +81,7 @@ def test_empty_chunks_list(code_blocks_dict):
 
 def test_empty_code_blocks_list():
     """No code blocks available → every chunk gets an empty code_blocks list."""
-    chunks = [Document(page_content="Text [CODE_BLOCK_0] here.")]
+    chunks = [Document(page_content="Text [[CODE_BLOCK_0]] here.")]
 
     # Pass an empty dictionary {} instead of an empty list []
     result = assign_code_blocks_to_chunks(chunks, {}, PATTERN)
@@ -94,8 +93,8 @@ def test_empty_code_blocks_list():
 def test_multiple_chunks_independently_assigned(code_blocks_dict):
     """Each chunk gets only its own referenced code blocks."""
     chunks = [
-        Document(page_content="First chunk [CODE_BLOCK_0]."),
-        Document(page_content="Second chunk [CODE_BLOCK_1] and [CODE_BLOCK_2]."),
+        Document(page_content="First chunk [[CODE_BLOCK_0]]."),
+        Document(page_content="Second chunk [[CODE_BLOCK_1]] and [[CODE_BLOCK_2]]."),
     ]
 
     # Pass the dictionary fixture to the function
