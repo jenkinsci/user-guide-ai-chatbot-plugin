@@ -8,7 +8,7 @@ export function readStreamLines(buffer: string): {
     .map((line) => line.trim())
     .filter((line) => line !== "")
     .map((line) =>
-      line.startsWith("data: ") ? line.replace(/^data:\s*/, "") : line,
+      line.startsWith("data:") ? line.replace(/^data: ?/, "") : line,
     )
     .filter((line) => line !== "[DONE]");
   return { payloads, rest };

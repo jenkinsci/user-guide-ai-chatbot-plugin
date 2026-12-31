@@ -11,6 +11,12 @@ describe("readStreamLines", () => {
     });
   });
 
+  test("accepts SSE data fields with or without a space after the colon", () => {
+    expect(
+      readStreamLines('data:{"event":"chunk"}\ndata: [DONE]\n').payloads,
+    ).toEqual(['{"event":"chunk"}']);
+  });
+
   test("returns every line of a chunk in order", () => {
     const buffer =
       'data: {"content": "Hello"}\n\ndata: {"content": " Jenkins"}\n\n';
