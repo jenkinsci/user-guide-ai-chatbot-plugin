@@ -7,13 +7,11 @@ import {
   Box,
   InputBase,
 } from "@mui/material";
-import {
-  ChatBubbleOutlineOutlined,
-  EditOutlined,
-  DeleteOutlined,
-  CheckOutlined,
-  CloseOutlined,
-} from "@mui/icons-material";
+import ChatBubbleOutlineOutlined from "@mui/icons-material/ChatBubbleOutlineOutlined";
+import EditOutlined from "@mui/icons-material/EditOutlined";
+import DeleteOutlined from "@mui/icons-material/DeleteOutlined";
+import CheckOutlined from "@mui/icons-material/CheckOutlined";
+import CloseOutlined from "@mui/icons-material/CloseOutlined";
 import type { ChatEntity } from "../../../models/models";
 
 interface ChatListItemProps {

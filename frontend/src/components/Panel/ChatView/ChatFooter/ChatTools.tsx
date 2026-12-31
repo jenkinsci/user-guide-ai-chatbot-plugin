@@ -13,8 +13,9 @@ import { apiCall } from "../../../../api/api";
 
 interface ChatToolsProps {
   activeChatId: number | null;
+  uploadState?: "uploading" | Date;
   currentPageName: string;
-  onUploadContext: () => Promise<boolean>;
+  onUploadContext: () => Promise<void>;
 }
 
 const formatDateToTwoDigit = (date: Date) => {
@@ -27,46 +28,36 @@ const formatDateToTwoDigit = (date: Date) => {
 
 export function ChatTools({
   activeChatId,
+  uploadState,
   currentPageName,
   onUploadContext,
 }: ChatToolsProps) {
-  const [isUploading, setIsUploading] = useState(false);
-  const [uploadedTime, setUploadedTime] = useState<string | null>(null);
-  const [showSuccessTick, setShowSuccessTick] = useState(false);
+  const isUploading = uploadState === "uploading";
+  const completedAt = uploadState instanceof Date ? uploadState : null;
+  const [lookup, setLookup] = useState<{ completedAt: Date | null; time: string }>();
+  const uploadedTime = lookup && lookup.completedAt === completedAt
+    ? lookup.time
+    : completedAt && formatDateToTwoDigit(completedAt);
+  const [confirmationEndedAt, setConfirmationEndedAt] = useState(Date.now);
+  const confirmationEndsAt = completedAt ? completedAt.getTime() + 2000 : 0;
+  const showSuccessTick = confirmationEndsAt > confirmationEndedAt;
 
-  const handleUploadClick = async () => {
-    if (isUploading) return;
-
-    setIsUploading(true);
-    setShowSuccessTick(false);
-
-    try {
-      const uploaded = await onUploadContext();
-      const now = new Date();
-      const timeString = formatDateToTwoDigit(now);
-
-      if (uploaded) {
-        setUploadedTime(timeString);
-        setShowSuccessTick(true);
-      }
-
-      setTimeout(() => {
-        setShowSuccessTick(false);
-      }, 2000);
-    } catch (error) {
-      console.error("Failed to upload context:", error);
-    } finally {
-      setIsUploading(false);
-    }
-  };
+  useEffect(() => {
+    if (!showSuccessTick) return;
+    const timer = setTimeout(
+      () => setConfirmationEndedAt(confirmationEndsAt),
+      Math.max(0, confirmationEndsAt - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [confirmationEndsAt, showSuccessTick]);
 
   const isPersistentSavedState =
     !!uploadedTime && !isUploading && !showSuccessTick;
 
   useEffect(() => {
+    let ignore = false;
     const fetchLastUploadDate = async () => {
-      setUploadedTime(null);
-      if (!activeChatId) return;
+      if (!activeChatId || isUploading) return;
 
       try {
         const response = await apiCall({
@@ -77,16 +68,19 @@ export function ChatTools({
 
         const lastUploadAt = data["last_upload_at"];
 
-        if (!lastUploadAt) return;
+        if (ignore || !lastUploadAt) return;
 
-        setUploadedTime(formatDateToTwoDigit(new Date(lastUploadAt)));
+        setLookup({ completedAt, time: formatDateToTwoDigit(new Date(lastUploadAt)) });
       } catch (e) {
         console.log(e);
       }
     };
 
     fetchLastUploadDate();
-  }, [activeChatId]);
+    return () => {
+      ignore = true;
+    };
+  }, [activeChatId, isUploading, completedAt]);
 
   return (
     <Box
@@ -138,7 +132,7 @@ export function ChatTools({
         <Chip
           title="Upload Context"
           data-cy="upload-context"
-          onClick={handleUploadClick}
+          onClick={onUploadContext}
           disabled={isUploading}
           color={
             showSuccessTick || isPersistentSavedState ? "success" : "default"

@@ -6,15 +6,18 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
   within,
 } from "@testing-library/react";
 import { apiCall } from "../api/api";
 import Panel from "../components/Panel/Panel";
+import ChatView from "../components/Panel/ChatView/ChatView";
 
 vi.mock("../api/api");
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.mocked(apiCall).mockReset();
 });
 
@@ -46,6 +49,169 @@ function renderPanel() {
     />,
   );
 }
+
+function uploadLabelFor(timestamp: string | null) {
+  if (!timestamp) return "Upload Context";
+  const time = new Date(timestamp).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return "Updated at " + time;
+}
+
+test("ignores chat A's messages when its history arrives after switching to B", async () => {
+  let finishHistory!: (response: Response) => void;
+  const pendingHistory = new Promise<Response>((resolve) => {
+    finishHistory = resolve;
+  });
+  mockApiResponses([
+    ["GET chats/1?limit=10&offset=0", pendingHistory],
+    ["GET chats/2?limit=10&offset=0", Response.json({ items: [] })],
+    ["GET context/1/last-upload", Response.json({ last_upload_at: null })],
+    ["GET context/2/last-upload", Response.json({ last_upload_at: null })],
+  ]);
+  const onCreateChat = vi.fn();
+  const { rerender } = render(
+    <ChatView activeChatId={1} onCreateChat={onCreateChat} />,
+  );
+  expect(apiCall).toHaveBeenCalledWith({
+    method: "GET",
+    path: "chats/1?limit=10&offset=0",
+  });
+  rerender(<ChatView activeChatId={2} onCreateChat={onCreateChat} />);
+  await screen.findByText("No messages");
+
+  await act(async () => {
+    finishHistory(Response.json({
+      items: [{
+        id: 1,
+        chat_id: 1,
+        created_at: savedChat.created_at,
+        question: {
+          id: 1,
+          content: "Only in chat A",
+          created_at: savedChat.created_at,
+        },
+      }],
+    }));
+  });
+  expect(screen.queryByText("Only in chat A")).toBeNull();
+  expect(screen.getByText("No messages")).toBeTruthy();
+});
+
+test.each([
+  { state: "Upload Context label", lastUpload: null },
+  { state: "saved timestamp", lastUpload: "2026-06-07T11:45:00Z" },
+])(
+  "keeps chat B's $state when chat A's upload time arrives late",
+  async ({ lastUpload }) => {
+    const chatA = { ...savedChat, title: "Chat A" };
+    const chatB = { ...savedChat, id: 2, title: "Chat B" };
+    let resolveChatA!: (response: Response) => void;
+    const pendingUploadTime = new Promise<Response>((resolve) => {
+      resolveChatA = resolve;
+    });
+    mockApiResponses([
+      ["GET chats?limit=20&offset=0", Response.json({ items: [chatA, chatB] })],
+      ["GET chats/1?limit=10&offset=0", Response.json({ items: [] })],
+      ["GET context/1/last-upload", pendingUploadTime],
+      ["GET chats/2?limit=10&offset=0", Response.json({ items: [] })],
+      ["GET context/2/last-upload", Response.json({ last_upload_at: lastUpload })],
+    ]);
+    renderPanel();
+
+    const historyButton = screen.getByTitle("Open History Button");
+    fireEvent.click(historyButton);
+    fireEvent.click(await screen.findByText(chatA.title));
+    expect(apiCall).toHaveBeenCalledWith({
+      method: "GET",
+      path: "context/1/last-upload",
+    });
+
+    fireEvent.click(historyButton);
+    fireEvent.click(await screen.findByText(chatB.title));
+    expect(apiCall).toHaveBeenCalledWith({
+      method: "GET",
+      path: "context/2/last-upload",
+    });
+    const expectedLabel = uploadLabelFor(lastUpload);
+    await screen.findByText(expectedLabel);
+
+    await act(async () => {
+      resolveChatA(Response.json({ last_upload_at: "2026-06-07T09:15:00Z" }));
+    });
+    expect(screen.getByTitle("Upload Context").textContent).toBe(expectedLabel);
+  },
+);
+
+test.each([
+  { destination: "Chat B", savedTime: null },
+  { destination: "Chat B", savedTime: "2026-06-07T11:45:00Z" },
+  { destination: "New Chat", savedTime: null },
+])(
+  "keeps the upload button in $destination (saved time: $savedTime) when A uploads",
+  async ({ destination, savedTime }) => {
+    const chatB = { ...savedChat, id: 2, title: "Chat B" };
+    let finishUpload!: (response: Response) => void;
+    const upload = new Promise<Response>((resolve) => {
+      finishUpload = resolve;
+    });
+    mockApiResponses([
+      ["GET chats?limit=20&offset=0", Response.json({ items: [savedChat, chatB] })],
+      ["GET chats/1?limit=10&offset=0", Response.json({ items: [] })],
+      ["GET context/1/last-upload", Response.json({ last_upload_at: null })],
+      ["POST context/1", upload],
+      ["GET chats/2?limit=10&offset=0", Response.json({ items: [] })],
+      ["GET context/2/last-upload", Response.json({ last_upload_at: savedTime })],
+    ]);
+    renderPanel();
+    const history = screen.getByTitle("Open History Button");
+    fireEvent.click(history);
+    fireEvent.click(await screen.findByText(savedChat.title));
+    fireEvent.click(screen.getByTitle("Upload Context"));
+    await screen.findByText("Uploading...");
+
+    fireEvent.click(history);
+    fireEvent.click(await screen.findByText(destination));
+    const expectedLabel = uploadLabelFor(savedTime);
+    await screen.findByText(expectedLabel);
+    vi.useFakeTimers();
+    await act(async () => {
+      finishUpload(Response.json({ success: true }));
+    });
+    expect(screen.getByTitle("Upload Context").textContent).toBe(expectedLabel);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2100);
+    });
+    expect(screen.getByTitle("Upload Context").textContent).toBe(expectedLabel);
+  },
+);
+
+test("shows upload progress and success in the chat created by the upload", async () => {
+  let finishUpload!: (response: Response) => void;
+  const upload = new Promise<Response>((resolve) => {
+    finishUpload = resolve;
+  });
+  mockApiResponses([
+    ["GET chats?limit=20&offset=0", Response.json({ items: [] })],
+    ["POST chats", Response.json(savedChat)],
+    ["POST context/1", upload],
+    ["GET context/1/last-upload", Response.json({ last_upload_at: null })],
+  ]);
+  renderPanel();
+  fireEvent.click(screen.getByTitle("Upload Context"));
+  await waitFor(() => expect(apiCall).toHaveBeenCalledWith({
+    method: "POST",
+    path: "context/1",
+    payload: {},
+  }));
+  expect(screen.getByTitle("Upload Context").textContent).toBe("Uploading...");
+
+  await act(async () => {
+    finishUpload(Response.json({ success: true }));
+  });
+  await screen.findByText("Uploaded!");
+});
 
 test("sends the next message to a new chat after deleting the active chat", async () => {
   const prompt = "Start a new conversation";

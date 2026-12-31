@@ -3,14 +3,16 @@ import { ChatTools } from "./ChatTools";
 
 export default function ChatFooter({
   activeChatId,
+  uploadState,
   onSendMessage,
   onUploadContext,
   inputValue,
   setInputValue,
 }: {
   activeChatId: number | null;
+  uploadState?: "uploading" | Date;
   onSendMessage: (prompt: string) => void;
-  onUploadContext: () => Promise<boolean>;
+  onUploadContext: () => Promise<void>;
   inputValue: string;
   setInputValue: (s: string) => void;
 }) {
@@ -21,7 +23,9 @@ export default function ChatFooter({
   return (
     <div>
       <ChatTools
+        key={activeChatId ?? "new"}
         activeChatId={activeChatId}
+        uploadState={uploadState}
         onUploadContext={onUploadContext}
         currentPageName={currentPageName}
       />
