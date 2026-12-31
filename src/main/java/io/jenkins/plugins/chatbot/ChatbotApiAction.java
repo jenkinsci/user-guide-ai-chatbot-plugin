@@ -20,6 +20,7 @@ import hudson.model.PageDecorator;
 import hudson.model.ParameterValue;
 import hudson.model.ParametersAction;
 import hudson.model.PasswordParameterValue;
+import hudson.model.PermalinkProjectAction;
 import hudson.model.RootAction;
 import hudson.model.Run;
 import hudson.scm.ChangeLogSet;
@@ -166,6 +167,11 @@ public class ChatbotApiAction implements RootAction {
                                 } catch (NumberFormatException ignore) {
                                     // Ignore invalid build numbers parsed from the URL.
                                 }
+                            } else {
+                                Run<?, ?> targetRun = getRunFromPermalink(targetJob, uiPath);
+                                if (targetRun != null) {
+                                    addBuildContext(rootNode, targetRun);
+                                }
                             }
                         }
                     }
@@ -176,6 +182,16 @@ public class ChatbotApiAction implements RootAction {
         }
 
         return rootNode;
+    }
+
+    /**
+     * Resolves pages such as {@code /job/app/lastFailedBuild/console}, which have no build number in the URL.
+     */
+    private Run<?, ?> getRunFromPermalink(Job<?, ?> job, String uiPath) {
+        String[] segments = uiPath.substring(uiPath.lastIndexOf("/job/")).split("/");
+        PermalinkProjectAction.Permalink permalink =
+                segments.length > 3 ? job.getPermalinks().get(segments[3]) : null;
+        return permalink != null ? permalink.resolve(job) : null;
     }
 
     /**

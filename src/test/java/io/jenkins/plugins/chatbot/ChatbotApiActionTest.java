@@ -8,20 +8,28 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
+import com.sun.net.httpserver.HttpServer;
 import hudson.FilePath;
 import hudson.Launcher;
 import hudson.model.AbstractBuild;
 import hudson.model.BuildListener;
 import hudson.model.FreeStyleProject;
+import hudson.model.Result;
 import hudson.util.Secret;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import net.sf.json.JSONObject;
+import org.htmlunit.HttpMethod;
+import org.htmlunit.WebRequest;
 import org.htmlunit.WebResponse;
 import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.FailureBuilder;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.TestBuilder;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
@@ -112,6 +120,53 @@ class ChatbotApiActionTest {
         assertEquals(
                 "Invalid or missing Workspace ID.",
                 readFile(j, "app", 1, "wrong-id", "src/App.java").getString("message"));
+    }
+
+    @Test
+    void sendsBuildDetailsFromPermalinkPages(JenkinsRule j) throws Exception {
+        configureSecret();
+        FreeStyleProject project = j.createFreeStyleProject("app");
+        project.getBuildersList().add(new FailureBuilder());
+        j.buildAndAssertStatus(Result.FAILURE, project);
+        project.getBuildersList().clear();
+        j.buildAndAssertSuccess(project);
+
+        AtomicReference<String> forwarded = new AtomicReference<>();
+        HttpServer backend = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+        backend.createContext("/", exchange -> {
+            forwarded.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+        });
+        backend.start();
+        try {
+            ChatbotGlobalConfig.get()
+                    .setBackendUrl("http://127.0.0.1:" + backend.getAddress().getPort());
+
+            assertEquals(1, uploadContext(j, forwarded, "job/app/1/").getInt("number"));
+            assertEquals(
+                    1, uploadContext(j, forwarded, "job/app/lastFailedBuild/").getInt("number"));
+            assertEquals(
+                    2, uploadContext(j, forwarded, "job/app/lastBuild/console").getInt("number"));
+            assertTrue(uploadContext(j, forwarded, "job/app/").isNullObject());
+            assertTrue(uploadContext(j, forwarded, "job/app/configure").isNullObject());
+            assertTrue(uploadContext(j, forwarded, "job/app/lastUnstableBuild/").isNullObject());
+        } finally {
+            backend.stop(0);
+        }
+    }
+
+    // Uploads the context from a Jenkins page and returns the buildDetails sent to the backend
+    private static JSONObject uploadContext(JenkinsRule j, AtomicReference<String> forwarded, String page)
+            throws Exception {
+        JenkinsRule.WebClient webClient = j.createWebClient();
+        WebRequest request = new WebRequest(webClient.createCrumbedUrl("chatbot-api/context/1"), HttpMethod.POST);
+        request.setAdditionalHeader("Content-Type", "application/json");
+        request.setAdditionalHeader("Referer", j.getURL() + page);
+        request.setRequestBody("{}");
+        webClient.getPage(request);
+        JSONObject context = JSONObject.fromObject(forwarded.get()).getJSONObject("jenkinsContext");
+        return context.has("buildDetails") ? context.getJSONObject("buildDetails") : new JSONObject(true);
     }
 
     private static void configureSecret() {
