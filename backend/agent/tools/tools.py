@@ -132,7 +132,9 @@ async def retrieve_chunk_context(
         )
 
     # 2. Fetch the text chunks
-    records, _ = get_with_metadata(payload_filter=payload_filter)
+    records, _ = await asyncio.to_thread(
+        get_with_metadata, payload_filter=payload_filter
+    )
     chunks = qdrant_record_to_langchain_doc(records)
 
     # Sort documents sequentially by chunk_index
@@ -209,7 +211,9 @@ async def retrieve_chunk_context(
             )
 
         cb_payload_filter = models.Filter(should=should_conditions)
-        cb_records, _ = get_with_metadata(payload_filter=cb_payload_filter, limit=100)
+        cb_records, _ = await asyncio.to_thread(
+            get_with_metadata, payload_filter=cb_payload_filter, limit=100
+        )
         cb_docs = qdrant_record_to_langchain_doc(cb_records)
 
         # 4. Group and process the fetched code block chunks
@@ -364,7 +368,9 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
                     must=[models.HasIdCondition(has_id=[related_id])]
                 )
 
-                records, _ = get_with_metadata(payload_filter=payload_filter, limit=1)
+                records, _ = await asyncio.to_thread(
+                    get_with_metadata, payload_filter=payload_filter, limit=1
+                )
                 docs = qdrant_record_to_langchain_doc(records)
                 if len(docs) == 0:
                     continue
