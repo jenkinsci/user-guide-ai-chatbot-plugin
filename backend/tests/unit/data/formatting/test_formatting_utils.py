@@ -128,3 +128,28 @@ def test_extract_code_blocks_with_custom_index_start():
     modified_html = str(soup)
     assert "BLOCK_ID_10" in modified_html
     assert "BLOCK_ID_11" in modified_html
+
+
+def test_extract_code_blocks_keeps_formatting_of_highlighted_code():
+    html = (
+        "<pre><code><span>jenkins</span>:\n"
+        "  <span>securityRealm</span>:\n"
+        "    <span>ldap</span>:\n"
+        "      <span>server</span>: <span>ldap.acme.org</span>\n</code></pre>"
+    )
+    soup = BeautifulSoup(html, "lxml")
+
+    extracted_blocks = extract_code_blocks(soup, "pre", "CODE_{}")
+
+    assert extracted_blocks == [
+        "jenkins:\n  securityRealm:\n    ldap:\n      server: ldap.acme.org"
+    ]
+
+
+def test_extract_code_blocks_keeps_indentation_of_first_line():
+    html = "<pre>\n  agent:\n    label: linux\n  tools:\n    maven: M3\n</pre>"
+    soup = BeautifulSoup(html, "lxml")
+
+    extracted_blocks = extract_code_blocks(soup, "pre", "CODE_{}")
+
+    assert extracted_blocks == ["  agent:\n    label: linux\n  tools:\n    maven: M3"]
