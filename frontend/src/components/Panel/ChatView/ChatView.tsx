@@ -313,7 +313,7 @@ export default function ChatView({
       const response = await apiCall({
         method: "POST",
         path: `context/${chatId}`,
-        payload: {},
+        payload: { jenkinsContext: {} },
       });
     } catch (error) {
       console.log(error);
