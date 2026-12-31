@@ -119,8 +119,33 @@ def bind_chunks_to_code_blocks(
     return updated_chunks
 
 
+def find_chunk_separators(content: str, fragments: list[str]) -> list[str]:
+    """Return the exact text between adjacent fragments split from ``content``.
+
+    RecursiveCharacterTextSplitter strips whitespace around each fragment, so
+    the separator (such as a newline plus indentation) is recovered from the
+    original text to reconstruct split code blocks faithfully on retrieval.
+    """
+    separators: list[str] = []
+    cursor = 0
+
+    for index, fragment in enumerate(fragments):
+        start = content.find(fragment, cursor)
+        if start == -1:
+            if index > 0:
+                separators.append("\n")
+            continue
+        if index > 0:
+            separators.append(content[cursor:start])
+        cursor = start + len(fragment)
+
+    return separators
+
+
 def process_doc(
-    doc: Document, text_splitter: RecursiveCharacterTextSplitter
+    doc: Document,
+    text_splitter: RecursiveCharacterTextSplitter,
+    store_separators: bool = False,
 ) -> tuple[list[Document], list[str]]:
     """
     Process a specific Document and returns a chunk list the chunk id list
@@ -134,6 +159,11 @@ def process_doc(
 
     text_fragments = text_splitter.split_text(doc.page_content)
     total_chunks = len(text_fragments)
+    separators = (
+        find_chunk_separators(doc.page_content, text_fragments)
+        if store_separators
+        else []
+    )
 
     for current_index, text_fragment in enumerate(text_fragments):
 
@@ -144,6 +174,8 @@ def process_doc(
             "total_chunks": total_chunks,
             "parent_id": doc.id,
         }
+        if store_separators and current_index > 0:
+            chunk_metadata["separator_before"] = separators[current_index - 1]
 
         chunk_id = CHUNK_ID_TEMPLATE.format(doc.id, current_index)
 
@@ -197,7 +229,9 @@ def process_doc_list(
 
     for doc in documents:
         # Splitting document in chunks
-        chunks, c_ids = process_doc(doc, text_splitter)
+        chunks, c_ids = process_doc(
+            doc, text_splitter, store_separators=source == "code_blocks"
+        )
         updated_chunks = chunks
 
         if source != "code_blocks":
