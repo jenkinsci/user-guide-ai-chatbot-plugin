@@ -5,6 +5,9 @@ from pathlib import Path
 
 
 def print_topic_preview(topic_details: TopicDetails):
+    if not topic_details.posts:
+        return
+
     first_post = topic_details.posts[0]
     raw_content = first_post.content
 

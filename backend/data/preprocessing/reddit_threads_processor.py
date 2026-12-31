@@ -3,12 +3,36 @@ from pathlib import Path
 import os
 
 
+def _iter_comments(
+    comments: list[dict], seen_ids: set[str], visited_nodes: set[int] | None = None
+):
+    """Yield comments across the entire reply tree without revisiting nodes or IDs."""
+    if visited_nodes is None:
+        visited_nodes = set()
+
+    for comment in comments:
+        node_key = id(comment)
+        if node_key in visited_nodes:
+            continue
+        visited_nodes.add(node_key)
+
+        comment_id = comment.get("id")
+        if comment_id and comment_id != "unknown":
+            if comment_id in seen_ids:
+                continue
+            seen_ids.add(comment_id)
+        yield comment
+        replies = comment.get("replies") or []
+        if replies:
+            yield from _iter_comments(replies, seen_ids, visited_nodes)
+
+
 def process_threads(posts: list[dict]):
     """
     Process threads by keeping only useful question + answer pairs
 
     Args:
-        topics: list[dict]
+        posts: list[dict]
 
     Returns:
         list[dict]
@@ -18,22 +42,31 @@ def process_threads(posts: list[dict]):
     conversations = []
 
     for post in posts:
-        for comment in post["comments"][:3]:
-            if comment["id"] == "unknown":
+        seen_comment_ids: set[str] = set()
+        visited_nodes: set[int] = set()
+        for comment in _iter_comments(
+            post.get("comments") or [], seen_comment_ids, visited_nodes
+        ):
+            comment_id = comment.get("id")
+            if not comment_id or comment_id == "unknown":
                 continue
-            new_conversation = {}
 
-            # Keeping comments with more than 3 upvotes and a length greater than 20
-            if comment["points"] >= 3 and len(comment["content"]) > 20:
-                new_conversation["post_id"] = post["id"]
-                new_conversation["reply_id"] = comment["id"]
-                new_conversation["title"] = post["title"]
-                new_conversation["question"] = post["content"]
-                new_conversation["answer"] = comment["content"]
-                new_conversation["created_at"] = comment["create_date"]
-                new_conversation["upvotes"] = post["points"]
+            points = comment.get("points", 0) or 0
+            content = comment.get("content") or ""
 
-                conversations.append(new_conversation)
+            # Keeping comments with at least 3 upvotes and a length greater than 20
+            if points >= 3 and len(content) > 20:
+                conversations.append(
+                    {
+                        "post_id": post["id"],
+                        "reply_id": comment["id"],
+                        "title": post["title"],
+                        "question": post["content"],
+                        "answer": content,
+                        "created_at": comment.get("create_date"),
+                        "upvotes": points,
+                    }
+                )
 
     return conversations
 

@@ -17,6 +17,15 @@ from pathlib import Path
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 }
+REQUEST_TIMEOUT = 15
+
+
+def _find_own_element(comment_node, name: str, **kwargs):
+    """Find a tag belonging directly to comment_node, excluding nested child comments."""
+    for el in comment_node.find_all(name, **kwargs):
+        if el.find_parent("div", class_="comment") is comment_node:
+            return el
+    return None
 
 
 def scrape_subreddit_threads(
@@ -49,7 +58,9 @@ def scrape_subreddit_threads(
 
         try:
             # Execute the HTTP GET request
-            html_response = requests.get(current_url, headers=custom_headers)
+            html_response = requests.get(
+                current_url, headers=custom_headers, timeout=REQUEST_TIMEOUT
+            )
             html_response.raise_for_status()
 
             # Parse the raw HTML content
@@ -61,13 +72,15 @@ def scrape_subreddit_threads(
             # Extract specific data from each container
             for single_thread in thread_elements:
                 thread_title_element = single_thread.find("a", class_="title")
-                thread_id = str(single_thread["id"].split("_", 1)[1])
+                raw_id = str(single_thread.get("id") or "")
+                if not thread_title_element or "_" not in raw_id:
+                    continue
 
-                if thread_title_element:
-                    extracted_title = thread_title_element.text
+                thread_id = raw_id.split("_", 1)[1]
+                extracted_title = thread_title_element.text
 
-                    threads.append(ThreadPreview(thread_id, extracted_title))
-                    print(f"Id: {thread_id}, Title: {extracted_title}")
+                threads.append(ThreadPreview(thread_id, extracted_title))
+                print(f"Id: {thread_id}, Title: {extracted_title}")
 
             # --- PAGINATION LOGIC ---
             # Look for the span containing the 'Next' button
@@ -111,12 +124,13 @@ def scrape_thread_details(thread_id: str) -> Optional[ThreadDetails]:
     """
 
     # old.reddit automatically redirects /comments/{id} to the full URL
-    target_url = f"https://old.reddit.com/comments/{thread_id.split("_")[1]}/"
+    short_id = thread_id.split("_", 1)[1] if "_" in thread_id else thread_id
+    target_url = f"https://old.reddit.com/comments/{short_id}/"
 
     headers = HEADERS
 
     try:
-        response = requests.get(target_url, headers=headers)
+        response = requests.get(target_url, headers=headers, timeout=REQUEST_TIMEOUT)
         response.raise_for_status()
         soup = BeautifulSoup(response.text, "html.parser")
 
@@ -182,15 +196,19 @@ def scrape_thread_details(thread_id: str) -> Optional[ThreadDetails]:
                 comment_id = comment_node.get("data-fullname", "unknown")
 
                 # Author
-                c_author_tag = comment_node.find("a", class_="author")
+                c_author_tag = _find_own_element(comment_node, "a", class_="author")
                 c_author_name = c_author_tag.text if c_author_tag else "[deleted]"
 
                 # Content
-                c_body_el = str(comment_node.find("div", class_="usertext-body"))
-                c_content = str(c_body_el) if c_body_el else ""
+                c_body_el = _find_own_element(
+                    comment_node, "div", class_="usertext-body"
+                )
+                c_content = str(c_body_el) if c_body_el is not None else ""
 
                 # Points
-                c_score_tag = comment_node.find("span", class_="score unvoted")
+                c_score_tag = _find_own_element(
+                    comment_node, "span", class_="score unvoted"
+                )
                 # Sometimes scores are hidden on new comments
                 c_score_text = (
                     c_score_tag.text
@@ -200,13 +218,13 @@ def scrape_thread_details(thread_id: str) -> Optional[ThreadDetails]:
                 c_points = extract_integer(c_score_text)
 
                 # Date
-                c_time_tag = comment_node.find("time")
+                c_time_tag = _find_own_element(comment_node, "time")
                 c_date = parse_reddit_datetime(c_time_tag)
 
                 # Parent ID Logic (To know which comment this replies to)
                 parent_node = comment_node.find_parent("div", class_="comment")
                 if parent_node:
-                    c_parent_id = parent_node.get("data-fullname")
+                    c_parent_id = parent_node.get("data-fullname") or thread_id
                 else:
                     # If there's no parent comment, it's a top-level reply to the main post
                     c_parent_id = thread_id
@@ -237,7 +255,7 @@ def scrape_thread_details(thread_id: str) -> Optional[ThreadDetails]:
 
     except requests.exceptions.RequestException as e:
         print(f"Failed to fetch post: {e}")
-        raise Exception("Too many request")
+        raise
 
 
 def scrape_all_subreddit_sections(subreddit: str) -> Set[str]:
