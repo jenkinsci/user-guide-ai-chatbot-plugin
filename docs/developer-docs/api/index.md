@@ -17,7 +17,7 @@ As displayed the frontend and the backend never commmunicates directly, the whol
 Both the Jenkins Controller and the Fastapi Backend shares the same Secret key and secure each request with a JWT token.
 
 ### FastAPI Backend
-The backend primarly just receives requests forwarded from then Jenkins Controller, but if the agent asks can send a request to the Jenkins Controller using the get_workspace_tree and get_workspace_file tools.
+The backend primarly just receives requests forwarded from then Jenkins Controller, but if the agent asks can send a request to the Jenkins Controller using the `get_workspace_tree` and `get_workspace_file` tools (see [Agent Tools](../agent-tools.md)).
 
 ```{toctree}
 :maxdepth: 1

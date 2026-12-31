@@ -8,7 +8,7 @@ This document details the core orchestration engine of the agent. The system is 
 The agent's workflow is modeled as a state machine (`StateGraph`) handling the `MessagesState`. It relies on two distinct LLM clients (`ROUTER_LLM` and `FINAL_LLM`) to orchestrate the workflow safely and efficiently.
 
 ### Key Nodes
-*   **Router Node:** Analyzes the conversation history and decides the next step. It is bound to the domain-specific tools (e.g., fetching logs or files) as well as two explicit control tools: `ready_to_answer` and `declare_out_of_scope`.
+*   **Router Node:** Analyzes the conversation history and decides the next step. It is bound to the [domain-specific tools](agent-tools.md) (e.g., fetching logs or files) as well as two explicit control tools: `ready_to_answer` and `declare_out_of_scope`.
 *   **Tools Node:** A prebuilt LangGraph node that executes the requested tool and appends the result to the state.
 *   **Handle Tool Error Node:** A self-correction mechanism that catches malformed JSON or tool call syntax errors, instructing the Router LLM to fix the syntax and retry.
 *   **Generate Final Response Node:** Intercepts the final state, removes the routing metadata, injects critical directives (e.g., missing context handling or out-of-scope refusals), and triggers the `FINAL_LLM` to formulate the final answer.

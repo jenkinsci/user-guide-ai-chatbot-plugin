@@ -29,3 +29,7 @@ cd frontend
 npm install
 npm run dev
 ```
+
+The [frontend README](https://github.com/jenkinsci/user-guide-ai-chatbot-plugin/blob/main/frontend/README.md) lists the other scripts and explains the build.
+
+Before you open a pull request, read [CONTRIBUTING.md](https://github.com/jenkinsci/user-guide-ai-chatbot-plugin/blob/main/CONTRIBUTING.md).

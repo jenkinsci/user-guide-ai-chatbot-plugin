@@ -1,6 +1,6 @@
 # Agent Tools
 
-This document details the LangChain-based tools provided to the agent. These tools enable the agent to query external documentation, retrieve user-specific Jenkins contexts, inspect job configurations, and interact with the Jenkins workspace directly via the backend API.
+This document details the LangChain-based tools provided to the [agent](agent.md). These tools enable the agent to query external documentation, retrieve user-specific Jenkins contexts, inspect job configurations, and interact with the Jenkins workspace directly via the backend API.
 
 The tools are dynamically generated and injected into the agent via the `get_tool_list` function, which accepts the current `chat_id`, the user's `context` (pre-fetched from PostgreSQL), and the `user_query`.
 

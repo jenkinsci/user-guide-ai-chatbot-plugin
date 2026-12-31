@@ -18,6 +18,8 @@ To start the process of population of the vector db you must run the following c
 python -m data.manager --sources jenkins_docs plugin_docs
 ```
 
+To see what this command does step by step, read the [Data](../developer-docs/data/index.md) page.
+
 You can also pick the embedding model and sparse model that you prefer the two default
 are the suggested ones.
 
@@ -40,8 +42,8 @@ The contextual retrieval is a technique used to improve the retrieval accuracy b
 small context summary before each chunk stored in the vectordb.
 
 Read more:
-- https://www.datacamp.com/tutorial/contextual-retrieval-anthropic?dc_referrer=https%3A%2F%2Fwww.google.com%2F
-- https://platform.claude.com/cookbook/capabilities-contextual-embeddings-guide
+- <https://www.datacamp.com/tutorial/contextual-retrieval-anthropic>
+- <https://platform.claude.com/cookbook/capabilities-contextual-embeddings-guide>
 
 WARNING: This function can give some benefits, but it will surely increment setup costs and time.
 

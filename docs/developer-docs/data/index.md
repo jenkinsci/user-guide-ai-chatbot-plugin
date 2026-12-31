@@ -10,6 +10,8 @@ agent will be able to fetch it using `fetch_from_vectordb` tool.
 
 > **Note**: Make sure you're in the backend directory before running this script and that Qdrant db container is running.
 
+To pick the embedding models or turn on contextual retrieval, see [Configuration](../../user-guide/configuration.md).
+
 This section documents all phases of the data pipeline.
 
 The code is stored under:
@@ -50,7 +52,7 @@ This technique involves having an LLM write a short summary for each chunk, base
 It significantly reduces the number of failed searches in RAG pipelines. It works best when combined with a reranking model for optimal results.
 
 Learn more:
-- https://www.datacamp.com/tutorial/contextual-retrieval-anthropic
-- https://platform.claude.com/cookbook/capabilities-contextual-embeddings-guide
+- <https://www.datacamp.com/tutorial/contextual-retrieval-anthropic>
+- <https://platform.claude.com/cookbook/capabilities-contextual-embeddings-guide>
 
 After retrieval, the short summary is removed before sending the retrieved result to the agent.
