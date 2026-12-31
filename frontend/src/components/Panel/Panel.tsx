@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import { Box, Drawer } from "@mui/material";
 import Header from "./Header/Header";
 import type { ChatEntity } from "../../models/models";
 import ChatList from "./ChatList/ChatList";
 import ChatView from "./ChatView/ChatView";
+import { useChatHistory } from "./ChatList/useChatHistory";
 
 interface ChatPanelProps {
   isOpen: boolean;
@@ -19,13 +20,21 @@ export default function Panel({
   onToggleDarkMode,
 }: ChatPanelProps) {
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
-  const [chats, setChats] = useState<ChatEntity[]>([]);
   const [isListOpen, setIsListOpen] = useState(false);
 
-  const onCreateChat = (chat: ChatEntity) => {
-    setChats((prev) => [chat, ...prev]);
-    setActiveChatId(chat.id);
-  };
+  const handleChatDeleted = useCallback((chatId: number) => {
+    setActiveChatId((currentId) => (currentId === chatId ? null : currentId));
+  }, []);
+
+  const history = useChatHistory({ onChatDeleted: handleChatDeleted });
+
+  const onCreateChat = useCallback(
+    (chat: ChatEntity) => {
+      history.handleChatCreated(chat);
+      setActiveChatId(chat.id);
+    },
+    [history],
+  );
 
   const handleNewChat = () => {
     setActiveChatId(null);
@@ -35,10 +44,6 @@ export default function Panel({
   const handleSelectChat = (chat: ChatEntity) => {
     setActiveChatId(chat.id);
     setIsListOpen(false);
-  };
-
-  const handleChatDeleted = (chatId: number) => {
-    setActiveChatId((currentId) => (currentId === chatId ? null : currentId));
   };
 
   return (
@@ -77,13 +82,27 @@ export default function Panel({
       >
         <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
         <ChatList
-          chats={chats}
-          setChats={setChats}
           open={isListOpen}
           activeChatId={activeChatId}
           onSelectChat={handleSelectChat}
           onNewChat={handleNewChat}
-          onChatDeleted={handleChatDeleted}
+          chats={history.chats}
+          isLoading={history.isLoading}
+          isRefreshing={history.isRefreshing}
+          hasMore={history.hasMore}
+          hasLoadedOnce={history.hasLoadedOnce}
+          needsReconcile={history.needsReconcile}
+          hasInitialLoadFailed={history.hasInitialLoadFailed}
+          hasRefreshFailed={history.hasRefreshFailed}
+          errorMessage={history.errorMessage}
+          pendingRowOps={history.pendingRowOps}
+          onLoadInitial={history.loadInitial}
+          onLoadNextPage={history.loadNextPage}
+          onRetryRefresh={history.retryRefresh}
+          onDeleteChat={history.deleteChat}
+          onEditChatTitle={history.renameChat}
+          onClearError={history.clearError}
+          registerBeforeCommitRefresh={history.registerBeforeCommitRefresh}
         />
       </Box>
     </Drawer>

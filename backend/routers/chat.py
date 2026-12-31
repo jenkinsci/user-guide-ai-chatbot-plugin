@@ -60,7 +60,7 @@ async def get_my_chats(
             models.ChatEntity.user_id == current_user.id,
             models.ChatEntity.deleted_at.is_(None),
         )
-        .order_by(models.ChatEntity.updated_at.desc())
+        .order_by(models.ChatEntity.updated_at.desc(), models.ChatEntity.id.desc())
         .limit(limit)
         .offset(offset)
     )

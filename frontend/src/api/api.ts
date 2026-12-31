@@ -2,21 +2,28 @@ interface ApiRequestParams {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   payload?: object;
+  signal?: AbortSignal;
 }
 
-export const apiCall = async ({ method, path, payload }: ApiRequestParams) => {
+export const apiCall = async ({
+  method,
+  path,
+  payload,
+  signal,
+}: ApiRequestParams) => {
   if (import.meta.env.PROD) {
     return proxyApiCall({
       method,
       path,
-
       payload,
+      signal,
     });
   } else {
     return devApiCall({
       method,
       path,
       payload,
+      signal,
     });
   }
 };
@@ -25,6 +32,7 @@ export const devApiCall = async ({
   method,
   path,
   payload,
+  signal,
 }: ApiRequestParams) => {
   const DUMMY_JWT_KEY = import.meta.env.VITE_DUMMY_JWT_KEY;
   const DEV_API_URL = import.meta.env.VITE_DEV_API_URL;
@@ -42,6 +50,7 @@ export const devApiCall = async ({
         JSON.stringify({
           ...payload,
         }),
+      ...(signal ? { signal } : {}),
     });
 
     if (!response.ok) {
@@ -50,6 +59,9 @@ export const devApiCall = async ({
 
     return response;
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
     console.error(`Failed to ${method} request to ${FINAL_PATH}:`, error);
     throw error;
   }
@@ -59,6 +71,7 @@ export const proxyApiCall = async ({
   method,
   path,
   payload,
+  signal,
 }: ApiRequestParams) => {
   const rootElement = document.getElementById("jenkins-ai-chatbot-root");
   const proxyUrl = rootElement?.getAttribute("data-api-url") || "";
@@ -80,6 +93,7 @@ export const proxyApiCall = async ({
         JSON.stringify({
           ...payload,
         }),
+      ...(signal ? { signal } : {}),
     });
 
     if (!response.ok) {
@@ -88,6 +102,9 @@ export const proxyApiCall = async ({
 
     return response;
   } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
     console.error(`Failed to proxy ${method} request to ${path}:`, error);
     throw error;
   }
