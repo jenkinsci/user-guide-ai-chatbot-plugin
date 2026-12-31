@@ -13,11 +13,11 @@ The scraper iteratively crawls documentation pages using stack-based DFS from ht
 This means that when the scraper retrieves a documentation page, it checks if there are any URLs inside the content. If there are, they are added to a stack and will be the next routes to be scraped. The documentation version's publication date is also retrieved.
 
 - **Input**: No input required
-- **Output**: The result is split into 'developer' docs and 'non_developer' docs, and saved in `data/output/raw/jenkins_docs.json`.
+- **Output**: The pages are saved in `data/output/raw/jenkins_docs.json`. They are split into developer and non-developer docs later, in the [preprocessing](preprocessing.md) phase.
 
 To run: 
 ```bash
-python -m data.collection.jenkins_docs
+python -m data.collection.jenkins_docs.jenkins_docs_scraper
 ```
 
 ## Jenkins Plugin Docs
@@ -29,7 +29,7 @@ The scraper first fetches the list of currently existing Jenkins plugins from ht
 
 To run: 
 ```bash
-python -m data.collection.plugin_docs
+python -m data.collection.plugin_docs.plugin_docs_scraper
 ```
 
 ## Reddit Threads
@@ -44,7 +44,7 @@ Finally, it fetches the content of every thread, rebuilding the exact original c
 
 To run: 
 ```bash
-python -m data.collection.reddit_threads
+python -m data.collection.reddit_threads.reddit_threads_scraper
 ```
 
 ## Discourse Topics
@@ -58,5 +58,5 @@ Finally, it fetches the content of every topic, rebuilding the exact original tr
 
 To run: 
 ```bash
-python -m data.collection.discourse_topics
+python -m data.collection.discourse_topics.discourse_topics_retriever
 ```

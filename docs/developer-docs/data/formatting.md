@@ -65,7 +65,7 @@ python -m data.formatting.plugin_docs_formatter
 ```
 
 - **Input**: `output/processed/discourse_topics.json`
-- **Output**: `output/documents/discourse_topics/D_{topic_id}` (example -> `/D_454`)
+- **Output**: `output/documents/discourse_topics/D_{answer_id}` (example -> `/D_1342`)
 
 **To run:**
 ```bash
@@ -87,7 +87,7 @@ python -m data.formatting.discourse_topics_formatter
 ```
 
 - **Input**: `output/processed/reddit_threads.json`
-- **Output**: `output/documents/reddit_threads/R_{post_id}` (example -> `/R_W4HLGN`)
+- **Output**: `output/documents/reddit_threads/R_{reply_id_uppercase}`, without the `t1_` prefix (example -> `/R_IH2OBQ6`)
 
 **To run:**
 ```bash

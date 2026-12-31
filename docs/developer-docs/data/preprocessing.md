@@ -49,7 +49,7 @@ python -m data.preprocessing.plugin_docs_processor
 
 ## Reddit Threads
 
-This script filters the topics by keeping only the useful answers (those with more than 3 upvotes and a length greater than 20 characters). 
+This script checks the first 3 comments of each thread and keeps only the useful answers (those with at least 3 upvotes and a length greater than 20 characters).
 There may be more than one useful answer; each of them will be stored in an object containing the title, question, creation date, and other useful data. 
 
 - **Input**: `output/raw/reddit_threads.json`
@@ -57,12 +57,12 @@ There may be more than one useful answer; each of them will be stored in an obje
 
 **To run:**
 ```bash
-python -m data.preprocessing.reddit_threads
+python -m data.preprocessing.reddit_threads_processor
 ```
 
 ## Discourse Topics
 
-This script filters the threads by keeping only the useful answers (comments marked as solutions and comments with more than 2 approval reactions). 
+This script filters the topics by keeping only the useful answers (comments marked as solutions or, if the topic has no solution, comments with at least 2 heart reactions).
 There may be more than one useful answer; each of them will be stored in an object containing the title, question, creation date, and other useful data. 
 
 - **Input**: `output/raw/discourse_topics.json`
@@ -70,5 +70,5 @@ There may be more than one useful answer; each of them will be stored in an obje
 
 **To run:**
 ```bash
-python -m data.preprocessing.discourse_topics
+python -m data.preprocessing.discourse_topics_processor
 ```
