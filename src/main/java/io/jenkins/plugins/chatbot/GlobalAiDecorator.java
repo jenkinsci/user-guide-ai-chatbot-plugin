@@ -87,20 +87,58 @@ public class GlobalAiDecorator extends PageDecorator {
 
     public String[] getJobNameAndBuildNumber(String path) {
         String[] result = new String[2];
-        String[] segments = path.split("/");
+        if (path == null || path.isEmpty()) {
+            return result;
+        }
 
+        String[] segments = path.split("/");
         java.util.List<String> jobParts = new java.util.ArrayList<>();
-        for (int i = 0; i < segments.length; i++) {
-            if ("job".equals(segments[i]) && i + 1 < segments.length) {
-                jobParts.add(segments[i + 1]);
-                if (i + 2 < segments.length && segments[i + 2].matches("\\d+")) {
-                    result[1] = segments[i + 2];
-                }
+
+        int i = 0;
+        while (i < segments.length) {
+            String segment = segments[i];
+            if (segment.isEmpty()) {
+                i++;
+                continue;
             }
+
+            if ("view".equals(segment)) {
+                // Consume /view/<name> so a view named "job" is not treated as a job delimiter.
+                i += 2;
+                continue;
+            }
+
+            if ("job".equals(segment)) {
+                if (i + 1 >= segments.length || segments[i + 1].isEmpty()) {
+                    break;
+                }
+
+                jobParts.add(segments[i + 1]);
+                i += 2;
+
+                // Stop parsing once the job hierarchy reaches a build number or non-job page suffix.
+                if (i < segments.length && !segments[i].isEmpty()) {
+                    String next = segments[i];
+                    if (next.matches("\\d+")) {
+                        result[1] = next;
+                        break;
+                    }
+                    if (!"job".equals(next) && !"view".equals(next)) {
+                        break;
+                    }
+                }
+                continue;
+            }
+
+            if (!jobParts.isEmpty()) {
+                break;
+            }
+
+            i++;
         }
 
         if (!jobParts.isEmpty()) {
-            result[0] = jobParts.get(jobParts.toArray().length - 1);
+            result[0] = String.join("/", jobParts);
         }
 
         return result;

@@ -8,21 +8,29 @@ import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
+import com.sun.net.httpserver.HttpServer;
 import hudson.FilePath;
 import hudson.Launcher;
 import hudson.model.AbstractBuild;
 import hudson.model.BuildListener;
 import hudson.model.FreeStyleProject;
 import hudson.util.Secret;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import net.sf.json.JSONObject;
+import org.htmlunit.HttpMethod;
+import org.htmlunit.WebRequest;
 import org.htmlunit.WebResponse;
 import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockFolder;
 import org.jvnet.hudson.test.TestBuilder;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
@@ -112,6 +120,78 @@ class ChatbotApiActionTest {
         assertEquals(
                 "Invalid or missing Workspace ID.",
                 readFile(j, "app", 1, "wrong-id", "src/App.java").getString("message"));
+    }
+
+    @Test
+    void extractsContextAndWorkspaceForNestedFolderJob(JenkinsRule j) throws Exception {
+        configureSecret();
+
+        MockFolder parentFolder = j.createFolder("team-a");
+        MockFolder nestedFolder = parentFolder.createProject(MockFolder.class, "backend");
+        FreeStyleProject project = nestedFolder.createProject(FreeStyleProject.class, "app");
+        project.getBuildersList().add(new TestBuilder() {
+            @Override
+            public boolean perform(AbstractBuild<?, ?> build, Launcher launcher, BuildListener listener)
+                    throws InterruptedException, java.io.IOException {
+                FilePath workspace = build.getWorkspace();
+                workspace.child("Jenkinsfile").write("pipeline { agent any }", "UTF-8");
+                return true;
+            }
+        });
+        j.buildAndAssertSuccess(project);
+
+        AtomicReference<String> capturedBody = new AtomicReference<>();
+        HttpServer stubBackend = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        stubBackend.createContext("/context/1", exchange -> {
+            byte[] requestBytes = exchange.getRequestBody().readAllBytes();
+            capturedBody.set(new String(requestBytes, StandardCharsets.UTF_8));
+            byte[] responseBytes = "{\"success\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(202, responseBytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(responseBytes);
+            }
+        });
+        stubBackend.start();
+
+        try {
+            ChatbotGlobalConfig.get()
+                    .setBackendUrl(
+                            "http://127.0.0.1:" + stubBackend.getAddress().getPort() + "/");
+
+            JenkinsRule.WebClient webClient = j.createWebClient();
+            webClient.getOptions().setJavaScriptEnabled(false);
+            JSONObject crumbJson = JSONObject.fromObject(webClient
+                    .goTo("crumbIssuer/api/json", "application/json")
+                    .getWebResponse()
+                    .getContentAsString());
+
+            WebRequest request = new WebRequest(new URL(j.getURL(), "chatbot-api/context/1"), HttpMethod.POST);
+            request.setAdditionalHeader(crumbJson.getString("crumbRequestField"), crumbJson.getString("crumb"));
+            request.setAdditionalHeader("Content-Type", "application/json");
+            request.setAdditionalHeader("Referer", j.getURL() + "job/team-a/job/backend/job/app/1/");
+            request.setRequestBody("{}");
+
+            WebResponse response = webClient.getPage(request).getWebResponse();
+            assertEquals(202, response.getStatusCode());
+
+            JSONObject forwardedPayload = JSONObject.fromObject(capturedBody.get());
+            JSONObject jenkinsContext = forwardedPayload.getJSONObject("jenkinsContext");
+            assertEquals("Build Job team-a/backend/app", jenkinsContext.getString("currentScreen"));
+            assertTrue(jenkinsContext.has("jobDetails"));
+            assertEquals(
+                    "team-a/backend/app",
+                    jenkinsContext.getJSONObject("jobDetails").getString("fullName"));
+            assertTrue(jenkinsContext.has("buildDetails"));
+            assertEquals(1, jenkinsContext.getJSONObject("buildDetails").getInt("number"));
+
+            String encodedJobName = URLEncoder.encode("team-a/backend/app", StandardCharsets.UTF_8);
+            String tree = get(j, "workspaceTree?jobName=" + encodedJobName + "&buildNumber=1", validToken())
+                    .getContentAsString();
+            assertTrue(tree.contains("Jenkinsfile"));
+        } finally {
+            stubBackend.stop(0);
+        }
     }
 
     private static void configureSecret() {
