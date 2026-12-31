@@ -4,9 +4,7 @@ from langchain_core.messages import (
     ToolMessage,
     AIMessage,
     ToolCall,
-    trim_messages,
 )
-import tiktoken
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, START, END, MessagesState
 from langgraph.prebuilt import ToolNode
@@ -16,6 +14,7 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from manage_env import get_env
 from pydantic import BaseModel, Field
 from .prompts import ROUTER_SYSTEM_PROMPT, FINAL_LLM_SYSTEM_PROMPT
+from .prompt_history import trim_prompt_history
 from llm_client import get_llm_client
 from langchain_core.tools import tool, BaseTool
 
@@ -32,16 +31,6 @@ FINAL_LLM_BASE_URL = get_env("FINAL_LLM_BASE_URL")
 FINAL_LLM_API_KEY = get_env("FINAL_LLM_API_KEY")
 FINAL_LLM_TEMPERATURE = float(get_env("FINAL_LLM_TEMPERATURE"))
 FINAL_LLM_MAX_TOKENS = max(int(get_env("FINAL_LLM_MAX_TOKENS")), 4000)
-
-
-local_encoder = tiktoken.get_encoding("cl100k_base")
-
-
-def count_tokens_locally(messages: list) -> int:
-    total_tokens = 0
-    for msg in messages:
-        total_tokens += len(local_encoder.encode(str(msg.content)))
-    return total_tokens
 
 
 def count_tool_rounds(messages: list) -> int:
@@ -161,14 +150,7 @@ class Agent:
                 content=f"{ROUTER_SYSTEM_PROMPT}\nYou can call {tools_left} more tool(s) before answering (ready_to_answer does not count)."
             )
 
-        trimmed_history = trim_messages(
-            messages,
-            max_tokens=ROUTER_LLM_MAX_TOKENS - 2000,
-            strategy="last",
-            token_counter=count_tokens_locally,
-            include_system=False,
-            allow_partial=False,
-        )
+        trimmed_history = trim_prompt_history(messages, ROUTER_LLM_MAX_TOKENS - 2000)
         router_input = [system_prompt] + trimmed_history
 
         response = await self.native_router.ainvoke(router_input)
@@ -276,13 +258,8 @@ class Agent:
         last_message = messages[-1]
         last_content = str(last_message.content).upper()
 
-        trimmed_history = trim_messages(
-            messages[:-1],
-            max_tokens=FINAL_LLM_MAX_TOKENS - 2000,
-            strategy="last",
-            token_counter=count_tokens_locally,
-            include_system=False,
-            allow_partial=False,
+        trimmed_history = trim_prompt_history(
+            messages[:-1], FINAL_LLM_MAX_TOKENS - 2000
         )
 
         dynamic_instruction = ""
