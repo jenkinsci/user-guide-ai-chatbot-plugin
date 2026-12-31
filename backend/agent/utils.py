@@ -1,6 +1,5 @@
 from langchain_core.documents import Document
 from qdrant_client.conversions.common_types import Record
-from difflib import SequenceMatcher
 from typing import List, Dict, Any
 from langchain_core.tools import BaseTool
 
@@ -70,23 +69,23 @@ def remove_chunk_overlap(chunks: list[str]) -> str:
     if not chunks:
         return ""
 
+    # Shorter matches are usually a coincidence, not a real overlap
+    min_overlap = 5
+    # Same as chunk_overlap in chunker.py, a real overlap is never longer
+    max_chunk_overlap = 100
     reconstructed_text = chunks[0]
 
-    for i in range(1, len(chunks)):
-        next_chunk = chunks[i]
+    for next_chunk in chunks[1:]:
+        max_overlap = min(len(reconstructed_text), len(next_chunk), max_chunk_overlap)
+        overlap = 0
 
-        max_overlap_search = min(len(reconstructed_text), len(next_chunk))
+        # Try the longest possible overlap first
+        for size in range(max_overlap, min_overlap - 1, -1):
+            if reconstructed_text.endswith(next_chunk[:size]):
+                overlap = size
+                break
 
-        match = SequenceMatcher(
-            None,
-            reconstructed_text[-max_overlap_search:],
-            next_chunk[:max_overlap_search],
-        ).find_longest_match(0, max_overlap_search, 0, max_overlap_search)
-
-        if match.b == 0 and (match.a + match.size) == max_overlap_search:
-            reconstructed_text += next_chunk[match.size :]
-        else:
-            reconstructed_text += next_chunk
+        reconstructed_text += next_chunk[overlap:]
 
     return reconstructed_text
 
