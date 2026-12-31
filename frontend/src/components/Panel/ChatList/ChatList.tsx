@@ -208,6 +208,7 @@ export default function ChatList({
 
   return (
     <Box
+      inert={!open}
       sx={{
         position: "absolute",
         inset: 0,

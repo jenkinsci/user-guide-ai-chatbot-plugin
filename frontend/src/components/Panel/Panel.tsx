@@ -75,7 +75,9 @@ export default function Panel({
           minHeight: 0,
         }}
       >
-        <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
+        <Box inert={isListOpen} sx={{ display: "contents" }}>
+          <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
+        </Box>
         <ChatList
           chats={chats}
           setChats={setChats}

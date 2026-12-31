@@ -47,6 +47,45 @@ function renderPanel() {
   );
 }
 
+test("keeps covered conversation controls inert until Chat History closes", async () => {
+  const question = {
+    id: 1,
+    content: "Build status?",
+    created_at: savedChat.created_at,
+  };
+  const message = {
+    id: 1,
+    chat_id: savedChat.id,
+    created_at: savedChat.created_at,
+    question,
+  };
+  mockApiResponses([
+    ["GET chats?limit=20&offset=0", Response.json({ items: [savedChat] })],
+    ["GET chats/1?limit=10&offset=0", Response.json({ items: [message] })],
+    ["GET context/1/last-upload", Response.json({ last_upload_at: null })],
+  ]);
+  renderPanel();
+
+  const historyButton = screen.getByTitle("Open History Button");
+  fireEvent.click(historyButton);
+  fireEvent.click(await screen.findByText(savedChat.title));
+  const editButton = await screen.findByTitle("Edit Button");
+  const input = screen.getByRole("textbox");
+  fireEvent.change(input, { target: { value: "Unsent draft" } });
+
+  fireEvent.click(historyButton);
+  const newChat = screen.getByRole("button", { name: "New Chat" });
+  expect(newChat.closest("[inert]")).toBeNull();
+  expect(editButton.closest("[inert]")).not.toBeNull();
+  expect(screen.getByTitle("Upload Context").closest("[inert]")).not.toBeNull();
+  expect(input.closest("[inert]")).not.toBeNull();
+
+  fireEvent.click(historyButton);
+  expect(newChat.closest("[inert]")).not.toBeNull();
+  expect(editButton.closest("[inert]")).toBeNull();
+  expect(screen.getByRole("textbox")).toHaveProperty("value", "Unsent draft");
+});
+
 test("sends the next message to a new chat after deleting the active chat", async () => {
   const prompt = "Start a new conversation";
   const newChat = { ...savedChat, id: 2, title: prompt };
