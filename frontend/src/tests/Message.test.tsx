@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { ThemeProvider } from "@mui/material/styles";
 import Message from "../components/Panel/ChatView/ChatContent/Message/Message";
 import { AnswerEntity, QuestionEntity } from "../models/models";
+import { buildTheme } from "../theme/theme";
 
 const data = {
   id: 1,
@@ -99,6 +101,22 @@ describe("Message", () => {
       fireEvent.click(screen.getByTestId("ContentCopyIcon"));
 
       expect(await screen.findByTestId("CheckIcon")).toBeDefined();
+    });
+
+    test("gives code blocks a dark background in dark mode", () => {
+      const answer = new AnswerEntity({
+        ...data,
+        content: "```bash\necho hello\n```",
+      });
+      render(
+        <ThemeProvider theme={buildTheme("dark")}>
+          <Message message={answer} onRetry={vi.fn()} />
+        </ThemeProvider>,
+      );
+
+      const codeBox = screen.getByText("echo hello");
+
+      expect(getComputedStyle(codeBox).backgroundColor).toBe("rgb(15, 23, 42)");
     });
   });
 });

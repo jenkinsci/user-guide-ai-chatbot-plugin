@@ -68,6 +68,7 @@ export default function CodeBlock({ code, language }: CodeBlockProps) {
           whiteSpace: "pre",
           fontFamily: "monospace",
           color: "text.primary",
+          bgcolor: "background.default",
         }}
       >
         {code}
