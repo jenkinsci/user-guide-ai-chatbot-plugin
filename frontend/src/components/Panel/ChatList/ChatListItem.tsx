@@ -19,6 +19,7 @@ import type { ChatEntity } from "../../../models/models";
 interface ChatListItemProps {
   chat: ChatEntity;
   isActive: boolean;
+  isBusy?: boolean;
   formattedDate: string;
   onSelectChat: (session: ChatEntity) => void;
   onEditChatTitle: (chatId: number, newTitle: string) => void;
@@ -28,6 +29,7 @@ interface ChatListItemProps {
 export default function ChatListItem({
   chat,
   isActive,
+  isBusy = false,
   formattedDate,
   onSelectChat,
   onEditChatTitle,
@@ -93,6 +95,7 @@ export default function ChatListItem({
   return (
     <ListItemButton
       aria-label="Chat History Item"
+      data-chat-id={chat.id}
       key={chat.id}
       dense
       selected={isActive}
@@ -150,17 +153,34 @@ export default function ChatListItem({
             }}
           />
         ) : isDeleting ? (
-          // Confirmation text shown during the delete state
-          <Typography
-            noWrap
-            sx={{
-              fontSize: "0.8rem",
-              fontWeight: 600,
-              color: "error.main",
-            }}
-          >
-            Confirm deletion?
-          </Typography>
+          // Confirmation text shown during the delete state (two-line layout to preserve row height)
+          <ListItemText
+            primary={
+              <Typography
+                noWrap
+                sx={{
+                  fontSize: "0.8rem",
+                  fontWeight: 600,
+                  color: "error.main",
+                }}
+              >
+                Confirm deletion?
+              </Typography>
+            }
+            secondary={
+              <Typography
+                sx={{
+                  fontSize: "0.7rem",
+                  color: (theme) =>
+                    `${theme.palette.text.secondary} !important`,
+                }}
+              >
+                {formattedDate}
+              </Typography>
+            }
+            disableTypography
+            sx={{ m: 0 }}
+          />
         ) : (
           // Default state: Title and Date
           <ListItemText
@@ -247,6 +267,7 @@ export default function ChatListItem({
             <IconButton
               data-cy="edit-chat-history-item-title"
               size="small"
+              disabled={isBusy}
               onClick={handleStartEdit}
             >
               <EditOutlined fontSize="small" sx={{ fontSize: "1.1rem" }} />
@@ -254,6 +275,7 @@ export default function ChatListItem({
             <IconButton
               data-cy="delete-chat-history-item"
               size="small"
+              disabled={isBusy}
               onClick={handleStartDelete}
             >
               <DeleteOutlined fontSize="small" sx={{ fontSize: "1.1rem" }} />
