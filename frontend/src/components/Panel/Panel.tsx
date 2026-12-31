@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Box, Drawer } from "@mui/material";
 import Header from "./Header/Header";
-import type { ChatEntity } from "../../models/models";
+import { ChatEntity } from "../../models/models";
 import ChatList from "./ChatList/ChatList";
 import ChatView from "./ChatView/ChatView";
 
@@ -25,6 +25,22 @@ export default function Panel({
   const onCreateChat = (chat: ChatEntity) => {
     setChats((prev) => [chat, ...prev]);
     setActiveChatId(chat.id);
+  };
+
+  const handleMessageSent = (chatId: number) => {
+    setChats((prev) =>
+      prev.map((chat) =>
+        chat.id === chatId
+          ? new ChatEntity({
+              id: chat.id,
+              user_id: chat.userId,
+              title: chat.title,
+              created_at: chat.createdAt.toISOString(),
+              updated_at: new Date().toISOString(),
+            })
+          : chat,
+      ),
+    );
   };
 
   const handleNewChat = () => {
@@ -75,7 +91,11 @@ export default function Panel({
           minHeight: 0,
         }}
       >
-        <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
+        <ChatView
+          activeChatId={activeChatId}
+          onCreateChat={onCreateChat}
+          onMessageSent={handleMessageSent}
+        />
         <ChatList
           chats={chats}
           setChats={setChats}

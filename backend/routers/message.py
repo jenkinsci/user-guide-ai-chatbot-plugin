@@ -107,6 +107,9 @@ async def send_message_stream(
     )
     db_session.add(new_question)
 
+    # The history list is ordered by this value
+    chat.updated_at = datetime.now(timezone.utc)
+
     await db_session.commit()
 
     async def sse_generator():
