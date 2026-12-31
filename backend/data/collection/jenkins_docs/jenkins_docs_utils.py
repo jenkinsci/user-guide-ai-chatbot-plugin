@@ -22,6 +22,7 @@ def extract_page_content_container(soup: BeautifulSoup):
 
     Developer docs use col-8, non-developer docs use col-lg-9.
     Falls back to container if neither is found.
+    Some pages have their name only in <title>, so it is added to them as a heading.
     """
     content_div = (
         soup.find("div", class_="col-8")
@@ -29,5 +30,9 @@ def extract_page_content_container(soup: BeautifulSoup):
         or soup.find("div", class_="container")
     )
     if content_div:
+        if soup.title and not content_div.find("h1"):
+            heading = soup.new_tag("h1")
+            heading.string = soup.title.get_text(strip=True)
+            content_div.insert(0, heading)
         return str(content_div)
     return ""
