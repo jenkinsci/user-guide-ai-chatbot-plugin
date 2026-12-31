@@ -1,4 +1,7 @@
+import logging
+
 from langchain_core.messages import (
+    BaseMessage,
     SystemMessage,
     HumanMessage,
     ToolMessage,
@@ -18,6 +21,9 @@ from pydantic import BaseModel, Field
 from .prompts import ROUTER_SYSTEM_PROMPT, FINAL_LLM_SYSTEM_PROMPT
 from llm_client import get_llm_client
 from langchain_core.tools import tool, BaseTool
+
+logger = logging.getLogger(__name__)
+TOOL_CALL_FAILED = "[TOOL_CALL_FAILED]"
 
 ROUTER_LLM_PROVIDER = get_env("ROUTER_LLM_PROVIDER")
 ROUTER_LLM_MODEL_NAME = get_env("ROUTER_LLM_MODEL_NAME")
@@ -145,6 +151,16 @@ class Agent:
                     )
                     return {"messages": [ai_msg]}
 
+                # A correction can parse successfully and still be rejected by ToolNode.
+                for message in reversed(messages):
+                    if isinstance(message, ToolMessage) and message.status == "error":
+                        continue
+                    if isinstance(message, AIMessage) and message.response_metadata.get(
+                        "tool_call_recovery_attempted"
+                    ):
+                        return {"messages": [AIMessage(content=TOOL_CALL_FAILED)]}
+                    break
+
         system_prompt = self.system_prompt
         recursion_limit = config.get("recursion_limit")
 
@@ -173,6 +189,20 @@ class Agent:
 
         response = await self.native_router.ainvoke(router_input)
 
+        recovering_tool_call = not response.tool_calls and bool(
+            response.invalid_tool_calls
+        )
+        initial_invalid_names: set[str] = set()
+        if recovering_tool_call:
+            initial_invalid_names = {
+                c.get("name")
+                for c in (response.invalid_tool_calls or [])
+                if c.get("name")
+            }
+            response = await self.retry_malformed_tool_call(messages, router_input)
+            if response is None or not response.tool_calls:
+                return {"messages": [AIMessage(content=TOOL_CALL_FAILED)]}
+
         if not response.tool_calls:
             fake_thought = f"Model bypassed tools and generated raw text"
             ai_msg = AIMessage(content=f"[READY]: {fake_thought}")
@@ -185,6 +215,8 @@ class Agent:
             tool_args = tool_call["args"]
 
             if tool_name == "ready_to_answer":
+                if recovering_tool_call:
+                    return {"messages": [AIMessage(content=TOOL_CALL_FAILED)]}
                 knowledge = tool_args.get("current_knowledge", "")
                 hypothesis = tool_args.get("current_hypothesis", "")
 
@@ -193,6 +225,11 @@ class Agent:
                 return {"messages": [ai_msg]}
 
             elif tool_name == "declare_out_of_scope":
+                if (
+                    recovering_tool_call
+                    and "declare_out_of_scope" not in initial_invalid_names
+                ):
+                    return {"messages": [AIMessage(content=TOOL_CALL_FAILED)]}
                 knowledge = tool_args.get("current_knowledge", "")
                 hypothesis = tool_args.get("current_hypothesis", "")
 
@@ -207,57 +244,64 @@ class Agent:
                     "id": tool_call.get("id"),
                 }
 
-            if tool_call["name"] == "get_workspace_tree":
-                self.know_ws = True
             selected_tools.append(tool_call)
+
+        if recovering_tool_call:
+            call_ids = [call.get("id") for call in selected_tools]
+            if not all(call_ids) or len(set(call_ids)) != len(call_ids):
+                return {"messages": [AIMessage(content=TOOL_CALL_FAILED)]}
+
+        if any(call["name"] == "get_workspace_tree" for call in selected_tools):
+            self.know_ws = True
 
         ai_msg = AIMessage(
             content=f"\nExecuting following tools: {selected_tools}",
             tool_calls=selected_tools,
         )
+        if recovering_tool_call:
+            # Keep the retry allowance across tool rounds and checkpoints in this turn.
+            ai_msg.response_metadata["tool_call_recovery_attempted"] = True
 
         return {"messages": [ai_msg]}
 
-    def handle_tool_error_node(self, state: MessagesState) -> dict:
-        """
-        Catch malformed tool calls (e.g., bad JSON syntax) and return a message
-        instructing the LLM to fix the syntax and try again.
-        """
-        last_message = state["messages"][-1]
+    async def retry_malformed_tool_call(
+        self, messages: list[BaseMessage], router_input: list[BaseMessage]
+    ) -> AIMessage | None:
+        """Make at most one correction attempt per user turn without replaying bad JSON."""
+        for message in reversed(messages):
+            if isinstance(message, HumanMessage):
+                break
+            if isinstance(message, AIMessage) and message.response_metadata.get(
+                "tool_call_recovery_attempted"
+            ):
+                return None
 
-        error_messages = []
-
-        for invalid_call in last_message.invalid_tool_calls:  # type: ignore
-
-            error_description = invalid_call.get("error", "Unknown JSON error")
-            tool_name = invalid_call.get("name", "UnknownTool")
-            call_id = invalid_call.get("id", "unknown_id")
-
-            error_msg = (
-                f"Error in tool call syntax for '{tool_name}'. "
-                f"System Error: {error_description}. "
-                "Please fix your JSON format and call the tool again."
+        correction = SystemMessage(
+            content=(
+                f"{router_input[0].content}\n\n"
+                "Your previous tool call had malformed arguments and was not executed. "
+                "Try again with a tool call whose arguments are a valid JSON object "
+                "matching the tool's schema."
             )
-
-            error_messages.append(
-                ToolMessage(content=error_msg, tool_call_id=call_id, name=tool_name)
+        )
+        try:
+            return await self.native_router.ainvoke([correction, *router_input[1:]])
+        except Exception as error:
+            logger.warning(
+                "Router tool-call correction failed (%s)", type(error).__name__
             )
-
-        return {"messages": error_messages}
+            return None
 
     async def router_condition(
         self,
         state: MessagesState,
-    ) -> Literal["tools", "generate_final_response", "handle_tool_error"]:
+    ) -> Literal["tools", "generate_final_response"]:
         """
         Check the last message from the router.
         It parses the explicit tags or tool calls to determine the next graph node.
         """
         messages = state["messages"]
         last_message = messages[-1]
-
-        if isinstance(last_message, AIMessage) and last_message.invalid_tool_calls:
-            return "handle_tool_error"
 
         if isinstance(last_message, AIMessage) and last_message.tool_calls:
             return "tools"
@@ -301,6 +345,13 @@ class Agent:
                 "You MUST politely decline to answer in a single sentence. "
                 "Answer with: 'I cannot assist you with this question.'"
             )
+        elif last_content == TOOL_CALL_FAILED:
+            dynamic_instruction = (
+                "\n\nCRITICAL DIRECTIVE FROM ROUTER: "
+                "The attempted tool supplied no evidence because its call failed. "
+                "Acknowledge that gap. Use any evidence already available, and say "
+                "when it is insufficient to diagnose the reported problem."
+            )
         elif "[READY]" in last_content:
             dynamic_instruction = (
                 "\n\nCRITICAL DIRECTIVE FROM ROUTER: "
@@ -324,7 +375,6 @@ class Agent:
         workflow.add_node("router", self.router_node)
         workflow.add_node("tools", ToolNode(self.tools))
         workflow.add_node("generate_final_response", self.generate_final_response_node)
-        workflow.add_node("handle_tool_error", self.handle_tool_error_node)
 
         workflow.add_edge(START, "router")
         workflow.add_conditional_edges(
@@ -332,12 +382,10 @@ class Agent:
             self.router_condition,
             {
                 "tools": "tools",
-                "handle_tool_error": "handle_tool_error",
                 "generate_final_response": "generate_final_response",
             },
         )
         workflow.add_edge("tools", "router")
-        workflow.add_edge("handle_tool_error", "router")
         workflow.add_edge("generate_final_response", END)
 
         return workflow.compile(checkpointer=self.checkpointer)

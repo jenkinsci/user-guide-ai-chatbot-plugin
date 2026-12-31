@@ -10,11 +10,12 @@ The agent's workflow is modeled as a state machine (`StateGraph`) handling the `
 ### Key Nodes
 *   **Router Node:** Analyzes the conversation history and decides the next step. It is bound to the domain-specific tools (e.g., fetching logs or files) as well as two explicit control tools: `ready_to_answer` and `declare_out_of_scope`.
 *   **Tools Node:** A prebuilt LangGraph node that executes the requested tool and appends the result to the state.
-*   **Handle Tool Error Node:** A self-correction mechanism that catches malformed JSON or tool call syntax errors, instructing the Router LLM to fix the syntax and retry.
 *   **Generate Final Response Node:** Intercepts the final state, removes the routing metadata, injects critical directives (e.g., missing context handling or out-of-scope refusals), and triggers the `FINAL_LLM` to formulate the final answer.
 
 ### Circuit Breakers
 The graph includes safety mechanisms to prevent infinite tool loops. If a tool returns a `[MISSING_CONTEXT]` error, the router is bypassed, and a critical directive is immediately passed to the final generator to alert the user.
+
+If the router response contains only malformed tool calls, the router can request one correction per user turn while the tool budget permits routing. It sends a corrective instruction without adding the malformed response to the conversation. If correction fails or the corrected tool calls are all rejected, final generation is told that the attempted tool supplied no evidence. Earlier tool results remain available.
 
 ---
 
