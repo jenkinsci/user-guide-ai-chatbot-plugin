@@ -4,6 +4,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from ..tools.common import read_json_file, write_json_file
 from .chunking_utils import assign_code_blocks_to_chunks
 from pathlib import Path
+import glob
 import os
 from uuid import uuid5, NAMESPACE_DNS
 import re
@@ -21,6 +22,10 @@ CHUNK_ID_TEMPLATE = "{}_C_{}"
 
 CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[CODE_BLOCK_(\d+)\]\]"
 PLACEHOLDER_TEMPLATE = "[[CODE_BLOCK_{}]]"
+
+# The formatting phase saves every code block as "CB_{document_id}_N_{index}.json".
+CODE_BLOCK_FILE_GLOB = "CB_{}_N_*.json"
+CODE_BLOCK_FILE_NAME_PATTERN = r"CB_{}_N_(\d+)\.json"
 
 ENABLE_CONTEXTUAL_RETRIEVAL = get_env("ENABLE_CONTEXTUAL_RETRIEVAL").lower() == "true"
 CONTEXTUAL_LLM_PROVIDER = get_env("CONTEXTUAL_LLM_PROVIDER")
@@ -75,15 +80,29 @@ def bind_chunks_to_code_blocks(
         list[Document]: Chunk list
     """
     cbs_dict: dict[int, Document] = {}
+
+    # Match the whole file name, not just a prefix of it. Document ids are
+    # hierarchical ("J_-DOC-BOOK" and "J_-DOC-BOOK-INSTALLING", "P_GIT" and
+    # "P_GIT-CLIENT", "D_1" and "D_12"), so a "CB_{doc_id}*" glob also picks up
+    # the code blocks of every document whose id starts with this one.
+    cb_name_pattern = re.compile(CODE_BLOCK_FILE_NAME_PATTERN.format(re.escape(doc_id)))
+
+    # glob.escape keeps the glob in step with the regex above: without it a
+    # document id holding a glob metacharacter ("[", "*", "?") is read as a
+    # pattern and the document's own files are passed over.
     cb_files = [
-        file for file in code_blocks_dir.glob(f"CB_{doc_id}*.json") if file.is_file()
+        file
+        for file in code_blocks_dir.glob(
+            CODE_BLOCK_FILE_GLOB.format(glob.escape(doc_id))
+        )
+        if file.is_file()
     ]
 
     for cb_file in cb_files:
-        data = read_json_file(cb_file)
-
-        match = re.search(r"_(\d+)\.json$", cb_file.name)
+        match = cb_name_pattern.fullmatch(cb_file.name)
         if match:
+            data = read_json_file(cb_file)
+
             cb_index = int(match.group(1))
             cbs_dict[cb_index] = Document(
                 page_content=data["page_content"],
