@@ -7,7 +7,9 @@ WORKDIR /app
 
 COPY . /app/
 
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir uv==0.9.16 && uv sync --frozen --no-cache
+
+ENV PATH="/app/.venv/bin:$PATH"
 
 EXPOSE 8000
 
