@@ -39,7 +39,7 @@ The backend URL and the secret key are set in **Manage Jenkins > System > AI Cha
 - PostgreSQL stores chat history and the agent's LangGraph checkpoints.
 - Qdrant stores the indexed docs and community threads, plus logs of failed builds.
 
-The agent is built with LangGraph and uses two LLMs (router and final). The router LLM decides which tool to call next and the final LLM writes the answer that the user sees. They can be the same model, from Groq, OpenAI, Anthropic, or a local model through Ollama.
+The agent is built with LangGraph and uses two LLMs (router and final). The router LLM decides which tool to call next and the final LLM writes the answer that the user sees. They can be the same model, from Groq, OpenAI, Anthropic, GitHub Copilot, or a local model through Ollama.
 
 The vector DB starts empty. A separate pipeline in `backend/data/` fills it from four sources: the Jenkins docs, plugin docs, community.jenkins.io topics and r/jenkinsci threads. It splits them into chunks and stores their embeddings.
 
