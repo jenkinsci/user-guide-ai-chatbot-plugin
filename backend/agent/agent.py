@@ -91,6 +91,81 @@ def check_tools_are_read_only(tools: list[BaseTool]) -> None:
         raise ValueError(f"Tools not marked read-only: {', '.join(not_read_only)}")
 
 
+_WORKSPACE_TREE_ERROR_PREFIXES = (
+    "API Error:",
+    "Error retrieving workspace tree:",
+    "[MISSING_CONTEXT]",
+)
+
+
+def _extract_workspace_context(
+    context: object, *, from_metadata: bool = False
+) -> tuple[str, int] | None:
+    """Return a valid (job_name, build_number) pair from build context or metadata."""
+    if isinstance(context, (list, tuple)) and len(context) == 2:
+        job_name, build_number = context
+    elif isinstance(context, dict) and from_metadata:
+        job_name, build_number = context.get("job_name"), context.get("build_number")
+    elif isinstance(context, dict):
+        job = context.get("job_details")
+        build = context.get("build_details")
+        if not isinstance(job, dict) or not isinstance(build, dict):
+            return None
+        job_name = job.get("full_name") or job.get("fullName")
+        build_number = build.get("number")
+    else:
+        return None
+    if not job_name or build_number is None or isinstance(build_number, bool):
+        return None
+    try:
+        return (str(job_name), int(build_number))
+    except (TypeError, ValueError):
+        return None
+
+
+def _has_workspace_tree(
+    visible_messages: list,
+    current_context: tuple[str, int] | None = None,
+    all_messages: list | None = None,
+) -> bool:
+    """Return True if the latest visible workspace tree result matches current_context."""
+    call_contexts: dict[str, tuple[str, int] | None] = {}
+    for msg in all_messages if all_messages is not None else visible_messages:
+        if isinstance(msg, AIMessage) and msg.tool_calls:
+            ctx = _extract_workspace_context(
+                msg.response_metadata.get("workspace_context"), from_metadata=True
+            )
+            for call in msg.tool_calls:
+                if call.get("name") == "get_workspace_tree" and call.get("id"):
+                    call_contexts[call["id"]] = ctx
+
+    for msg in reversed(visible_messages):
+        if not isinstance(msg, ToolMessage):
+            continue
+        is_tree = msg.name == "get_workspace_tree" or msg.tool_call_id in call_contexts
+        if not is_tree or getattr(msg, "status", None) == "error":
+            continue
+        content = str(msg.content).strip()
+        if (
+            content
+            and content != "No workspace data found."
+            and not content.startswith(_WORKSPACE_TREE_ERROR_PREFIXES)
+        ):
+            return call_contexts.get(msg.tool_call_id) == current_context
+    return False
+
+
+def _latest_missing_context_tools(messages: list) -> list[str]:
+    """Return tool names from the latest ToolMessage batch that returned [MISSING_CONTEXT]."""
+    missing_tools: list[str] = []
+    for msg in reversed(messages):
+        if not isinstance(msg, ToolMessage):
+            break
+        if "[MISSING_CONTEXT]" in str(msg.content).upper():
+            missing_tools.append(msg.name or "tool")
+    return list(reversed(missing_tools))
+
+
 class Agent:
     def __init__(
         self, chat_id: int, prompt: str, context: dict, checkpointer: AsyncPostgresSaver
@@ -112,6 +187,7 @@ class Agent:
         )
 
         self.checkpointer = checkpointer
+        self.workspace_context = _extract_workspace_context(context)
         self.tools = get_tool_list(chat_id, context, prompt) + [
             ready_to_answer,
             declare_out_of_scope,
@@ -120,7 +196,6 @@ class Agent:
         self.native_router = router_llm.bind_tools(self.tools)
 
         self.system_prompt = SystemMessage(content=ROUTER_SYSTEM_PROMPT)
-        self.know_ws = False
 
     async def router_node(self, state: MessagesState, config: RunnableConfig) -> dict:
         """
@@ -129,21 +204,16 @@ class Agent:
         """
         messages = state["messages"]
 
-        # Check if the last tool call failed
-        if messages:
-            last_msg = messages[-1]
-
-            if isinstance(last_msg, ToolMessage):
-                content_upper = str(last_msg.content).upper()
-
-                if "[MISSING_CONTEXT]" in content_upper:
-                    print(
-                        f"\nCIRCUIT BREAKER -> Tool failed ({last_msg.name}). Bypassing Router LLM to prevent loops."
-                    )
-                    ai_msg = AIMessage(
-                        content="[MISSING_CONTEXT]: The tool returned an error or the context is missing. I must stop trying and alert the final agent."
-                    )
-                    return {"messages": [ai_msg]}
+        # Check if any tool call in the latest round failed due to missing context
+        missing_tools = _latest_missing_context_tools(messages)
+        if missing_tools:
+            print(
+                f"\nCIRCUIT BREAKER -> Tool failed ({', '.join(missing_tools)}). Bypassing Router LLM to prevent loops."
+            )
+            ai_msg = AIMessage(
+                content="[MISSING_CONTEXT]: The tool returned an error or the context is missing. I must stop trying and alert the final agent."
+            )
+            return {"messages": [ai_msg]}
 
         system_prompt = self.system_prompt
         recursion_limit = config.get("recursion_limit")
@@ -179,6 +249,16 @@ class Agent:
             return {"messages": [ai_msg]}
 
         selected_tools: list[ToolCall] = []
+        workspace_context = getattr(self, "workspace_context", None)
+        know_ws = _has_workspace_tree(
+            trimmed_history,
+            current_context=workspace_context,
+            all_messages=messages,
+        )
+        has_explicit_tree_call = not know_ws and any(
+            call["name"] == "get_workspace_tree" for call in response.tool_calls
+        )
+        tree_emitted = False
 
         for tool_call in response.tool_calls:
             tool_name = tool_call["name"]
@@ -200,21 +280,35 @@ class Agent:
                 ai_msg = AIMessage(content=f"[OUT_OF_SCOPE]: {combined_thought}")
                 return {"messages": [ai_msg]}
 
-            elif tool_name == "get_workspace_file" and not self.know_ws:
-                tool_call: ToolCall = {
-                    "name": "get_workspace_tree",
-                    "args": {},
-                    "id": tool_call.get("id"),
-                }
+            elif not know_ws and tool_name in (
+                "get_workspace_file",
+                "get_workspace_tree",
+            ):
+                if tree_emitted or (
+                    tool_name == "get_workspace_file" and has_explicit_tree_call
+                ):
+                    continue
+                if tool_name == "get_workspace_file":
+                    tool_call = {
+                        "name": "get_workspace_tree",
+                        "args": {},
+                        "id": tool_call.get("id"),
+                    }
+                tree_emitted = True
 
-            if tool_call["name"] == "get_workspace_tree":
-                self.know_ws = True
             selected_tools.append(tool_call)
 
         ai_msg = AIMessage(
             content=f"\nExecuting following tools: {selected_tools}",
             tool_calls=selected_tools,
         )
+        if workspace_context is not None and any(
+            call["name"] == "get_workspace_tree" for call in selected_tools
+        ):
+            ai_msg.response_metadata["workspace_context"] = {
+                "job_name": workspace_context[0],
+                "build_number": workspace_context[1],
+            }
 
         return {"messages": [ai_msg]}
 

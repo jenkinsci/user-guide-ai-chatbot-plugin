@@ -5,7 +5,7 @@ class EvaluationTracker:
             "faithfulness": [],
             "context_recall": [],
             "latency": [],
-            "cost_per_query": [],
+            "cost": [],
         }
 
     def add_score(self, metric_name: str, score: float):

@@ -216,4 +216,4 @@ async def test_agent_performance_and_cost(test_case: dict, request):
         request.config.eval_scores["latency"].append(latency_final_score)
 
         cost_final_score = cost_metric.score if cost_metric.score is not None else 0.0
-        request.config.eval_scores["cost_per_query"].append(cost_final_score)
+        request.config.eval_scores["cost"].append(cost_final_score)
