@@ -1,3 +1,5 @@
+from functools import lru_cache
+import time
 from langchain_huggingface import HuggingFaceEmbeddings
 from dotenv import load_dotenv
 from manage_env import get_env
@@ -13,22 +15,27 @@ load_dotenv()
 QDRANT_COLLECTION_NAME = get_env("QDRANT_COLLECTION_NAME")
 TTL_QDRANT_CACHE = 3600
 
-HUGGING_FACE_EMBEDDING_NAME = get_env("HUGGING_FACE_EMBEDDING_NAME")
-FAST_EMBED_SPARSE_MODEL_NAME = get_env("FAST_EMBED_SPARSE_MODEL_NAME")
 
-DENSE_EMBEDDINGS = HuggingFaceEmbeddings(model_name=HUGGING_FACE_EMBEDDING_NAME)
-SPARSE_EMBEDDINGS = FastEmbedSparse(model_name=FAST_EMBED_SPARSE_MODEL_NAME)
-EMBEDDING_SIZE = int(get_env("EMBEDDING_SIZE"))
+def _collection_name() -> str:
+    return QDRANT_COLLECTION_NAME or get_env("QDRANT_COLLECTION_NAME")
 
 
-@ttl_cache(maxsize=1, ttl=TTL_QDRANT_CACHE - 1)
+@lru_cache(maxsize=1)
+def _get_embeddings() -> tuple[HuggingFaceEmbeddings, FastEmbedSparse]:
+    return (
+        HuggingFaceEmbeddings(model_name=get_env("HUGGING_FACE_EMBEDDING_NAME")),
+        FastEmbedSparse(model_name=get_env("FAST_EMBED_SPARSE_MODEL_NAME")),
+    )
+
+
+@ttl_cache(maxsize=1, ttl=TTL_QDRANT_CACHE - 300, timer=lambda: time.monotonic())
 def get_qdrant_client():
     """
     Returns a Qdrant client. Result is cached for 3540 seconds.
     """
 
     QDRANT_HOST = get_env("QDRANT_HOST")
-    QDRANT_PORT = int(get_env("QDRANT_PORT"))
+    QDRANT_PORT = int(get_env("QDRANT_PORT") or 6333)
     QDRANT_URL = f"{QDRANT_HOST}:{QDRANT_PORT}"
     QDRANT_SSL = get_env("QDRANT_SSL").lower() == "true"
     QDRANT_SECRET_KEY = get_env("QDRANT_SECRET_KEY")
@@ -49,7 +56,7 @@ def get_with_metadata(
     """
 
     retrieved_points, next_page_offset = get_qdrant_client().scroll(
-        collection_name=QDRANT_COLLECTION_NAME,
+        collection_name=_collection_name(),
         scroll_filter=payload_filter,
         limit=limit,
         offset=offset,
@@ -60,19 +67,16 @@ def get_with_metadata(
     return retrieved_points, next_page_offset
 
 
-@ttl_cache(maxsize=1, ttl=3540)
-def get_vector_store():
-    """
-    Returns a QdrantVectorStore instance, which is cached after the first function execution.
-    Uses a Hybrid retriever with a Dense and Sparse Embedding. Result is cached for 3540 seconds.
-    """
-    qdrant_client = get_qdrant_client()
-
-    if not qdrant_client.collection_exists(QDRANT_COLLECTION_NAME):
+@lru_cache(maxsize=1)
+def _build_vector_store(qdrant_client: QdrantClient, collection_name: str):
+    if not qdrant_client.collection_exists(collection_name):
         qdrant_client.create_collection(
-            collection_name=QDRANT_COLLECTION_NAME,
+            collection_name=collection_name,
             vectors_config={
-                "dense": VectorParams(size=EMBEDDING_SIZE, distance=Distance.COSINE)
+                "dense": VectorParams(
+                    size=int(get_env("EMBEDDING_SIZE") or 384),
+                    distance=Distance.COSINE,
+                )
             },
             sparse_vectors_config={
                 "sparse": SparseVectorParams(
@@ -80,18 +84,23 @@ def get_vector_store():
                 )
             },
         )
-
-    vectorstore = QdrantVectorStore(
+    dense, sparse = _get_embeddings()
+    return QdrantVectorStore(
         client=qdrant_client,
-        collection_name=QDRANT_COLLECTION_NAME,
-        embedding=DENSE_EMBEDDINGS,
-        sparse_embedding=SPARSE_EMBEDDINGS,
+        collection_name=collection_name,
+        embedding=dense,
+        sparse_embedding=sparse,
         retrieval_mode=RetrievalMode.HYBRID,
         vector_name="dense",
         sparse_vector_name="sparse",
     )
 
-    return vectorstore
+
+def get_vector_store():
+    """
+    Returns a QdrantVectorStore bound to the active QdrantClient and collection.
+    """
+    return _build_vector_store(get_qdrant_client(), _collection_name())
 
 
 if __name__ == "__main__":
