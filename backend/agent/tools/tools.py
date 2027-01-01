@@ -1,5 +1,5 @@
 from langchain_core.tools import tool, BaseTool
-from .hybrid_retriever import hybrid_retriever
+from .hybrid_retriever import RetrievalError, hybrid_retriever
 import json
 from sqlalchemy.future import select
 from models import ContextEntity
@@ -62,6 +62,8 @@ async def get_build_logs(
 
         return "\n\n".join(formatted_logs)
 
+    except RetrievalError as exc:
+        return f"Error retrieving logs: {exc}"
     except Exception as e:
         print(f"Error retrieving logs for chat {chat_id}: {str(e)}")
         return f"Error retrieving logs: {str(e)}"
@@ -336,9 +338,15 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
             ]
         )
 
-        documents = await hybrid_retriever(
-            query=query, payload_filter=cb_payload_filter, k=k
-        )
+        try:
+            documents = await hybrid_retriever(
+                query=query, payload_filter=cb_payload_filter, k=k
+            )
+        except RetrievalError as exc:
+            return f"Error retrieving documents: {exc}"
+
+        if not documents:
+            return "No relevant documents found for the given query."
 
         # Rerank results
         ordered_documents = documents
