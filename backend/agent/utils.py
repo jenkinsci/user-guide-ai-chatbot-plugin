@@ -121,7 +121,12 @@ def format_workspace_tree(workspaces: List[Dict[str, Any]]) -> str:
 
     for ws in workspaces:
         ws_id = ws.get("workspaceId", "unknown-id")
-        node_name = ws.get("node", "unknown-node")
+        raw_node = ws.get("node", "unknown-node")
+        node_name = (
+            (raw_node.strip() or "built-in")
+            if isinstance(raw_node, str)
+            else ("unknown-node" if raw_node is None else str(raw_node))
+        )
 
         output_lines.append(f"=== Workspace ID: {ws_id} (Node: {node_name}) ===")
 
@@ -153,12 +158,21 @@ def format_workspace_tree(workspaces: List[Dict[str, Any]]) -> str:
                     # It's a file, add the exact path to the list
                     paths.append(new_path)
 
+            if node_dict.get("truncated"):
+                paths.append(
+                    f"{current_path}/ [truncated]"
+                    if current_path
+                    else "... [truncated]"
+                )
             return paths
 
         # Extract and sort paths alphabetically for better LLM readability
         file_paths = extract_paths(tree_root)
         if file_paths:
-            for fp in sorted(file_paths):
+            for fp in sorted(
+                file_paths,
+                key=lambda p: (p.endswith("[truncated]"), p == "... [truncated]", p),
+            ):
                 output_lines.append(f"- {fp}")
         else:
             output_lines.append("  [No files found]")

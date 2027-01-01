@@ -31,8 +31,17 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.Date;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import jenkins.model.Jenkins;
 import jenkins.scm.RunWithSCM;
@@ -52,6 +61,19 @@ import org.kohsuke.stapler.StaplerResponse2;
 public class ChatbotApiAction implements RootAction {
 
     private static final String BASE_URL = "chatbot-api";
+    static final int MAX_WORKSPACE_TREE_DEPTH = 10;
+    static final int MAX_WORKSPACE_TREE_ENTRIES = 500;
+    private static final Set<String> IGNORED_DIRS = Set.of(
+            ".git",
+            "node_modules",
+            "target",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".pytest_cache",
+            ".gradle",
+            "build",
+            "dist");
 
     public String getIconFileName() {
         return null;
@@ -681,67 +703,93 @@ public class ChatbotApiAction implements RootAction {
         // Process workspaces based on the job type
         JSONArray workspacesList = new JSONArray();
 
-        if (run instanceof AbstractBuild) {
-            // Classic Projects (Freestyle) - Single Workspace
-            FilePath ws = ((AbstractBuild<?, ?>) run).getWorkspace();
+        if (run instanceof AbstractBuild<?, ?> build) {
+            FilePath ws = build.getWorkspace();
             if (ws != null && ws.exists()) {
-                JSONObject wsObj = new JSONObject();
-                wsObj.put("workspaceId", "ws-default");
-                wsObj.put("node", ((AbstractBuild<?, ?>) run).getBuiltOnStr());
-                wsObj.put("tree", buildDirectoryTree(ws, 3));
-                workspacesList.add(wsObj);
+                workspacesList.add(workspaceEntry("ws-default", build.getBuiltOnStr(), null, ws));
             }
-        } else if (run instanceof WorkflowRun workflowRun) {
-            // Pipeline - Multiple workspaces possible
-            if (workflowRun.getExecution() != null) {
-                FlowGraphWalker walker = new FlowGraphWalker(workflowRun.getExecution());
-
-                for (FlowNode node : walker) {
-                    WorkspaceAction wsAction = node.getAction(WorkspaceAction.class);
-                    if (wsAction != null) {
-                        FilePath ws = wsAction.getWorkspace();
-                        if (ws != null && ws.exists()) {
-                            JSONObject wsObj = new JSONObject();
-                            wsObj.put("workspaceId", node.getId());
-                            wsObj.put("node", wsAction.getNode());
-                            wsObj.put("path", wsAction.getPath());
-                            wsObj.put("tree", buildDirectoryTree(ws, 3));
-                            workspacesList.add(wsObj);
-                        }
+        } else if (run instanceof WorkflowRun workflowRun && workflowRun.getExecution() != null) {
+            Set<List<String>> seen = new HashSet<>();
+            List<JSONObject> entries = new ArrayList<>();
+            for (FlowNode node : new FlowGraphWalker(workflowRun.getExecution())) {
+                WorkspaceAction wsAction = node.getAction(WorkspaceAction.class);
+                FilePath ws = wsAction != null ? wsAction.getWorkspace() : null;
+                if (ws != null && ws.exists()) {
+                    String nodeName = normalizeNodeName(wsAction.getNode());
+                    String wsPath = wsAction.getPath();
+                    if (seen.add(Arrays.asList(nodeName, wsPath.isEmpty() ? ws.getRemote() : wsPath))) {
+                        entries.add(workspaceEntry(node.getId(), nodeName, wsPath, ws));
                     }
                 }
             }
+            Collections.reverse(entries);
+            workspacesList.addAll(entries);
         }
 
         rsp.getWriter().write(workspacesList.toString());
     }
 
-    /**
-     * Recursive function to map the folder structure (ignoring known heavy folders).
-     */
-    private JSONObject buildDirectoryTree(FilePath dir, int depth) throws Exception {
-        JSONObject node = new JSONObject();
-        node.put("name", dir.getName());
+    private static String normalizeNodeName(String nodeName) {
+        return (nodeName == null || nodeName.isBlank()) ? "built-in" : nodeName;
+    }
 
-        if (dir.isDirectory()) {
-            node.put("type", "directory");
-            if (depth > 0) {
-                JSONArray children = new JSONArray();
-                for (FilePath child : dir.list()) {
-                    // Ignore giant useless folders for the LLM to save tokens
-                    String childName = child.getName();
-                    if (childName.equals(".git") || childName.equals("node_modules") || childName.equals("target")) {
-                        continue;
-                    }
-                    children.add(buildDirectoryTree(child, depth - 1));
-                }
-                node.put("children", children);
-            }
-        } else {
-            node.put("type", "file");
-            node.put("size", dir.length());
+    private JSONObject workspaceEntry(String id, String nodeName, String wsPath, FilePath ws) throws Exception {
+        JSONObject wsObj = new JSONObject();
+        wsObj.put("workspaceId", id);
+        wsObj.put("node", normalizeNodeName(nodeName));
+        if (wsPath != null) {
+            wsObj.put("path", wsPath);
         }
-        return node;
+        wsObj.put("tree", buildDirectoryTree(ws, MAX_WORKSPACE_TREE_DEPTH, MAX_WORKSPACE_TREE_ENTRIES));
+        return wsObj;
+    }
+
+    static JSONObject buildDirectoryTree(FilePath root, int maxDepth, int maxEntries) throws Exception {
+        Map<String, Object> rootNode = new LinkedHashMap<>();
+        rootNode.put("name", root.getName());
+        if (!root.isDirectory()) {
+            rootNode.put("type", "file");
+            rootNode.put("size", root.length());
+            return JSONObject.fromObject(rootNode);
+        }
+        rootNode.put("type", "directory");
+        int remaining = Math.max(0, maxEntries);
+        record TreeItem(FilePath dir, int depth, Map<String, Object> json) {}
+        Deque<TreeItem> queue = new ArrayDeque<>();
+        queue.add(new TreeItem(root, 0, rootNode));
+        while (!queue.isEmpty()) {
+            TreeItem cur = queue.poll();
+            List<FilePath> visible = new ArrayList<>();
+            for (FilePath child : cur.dir().list()) {
+                if (!(IGNORED_DIRS.contains(child.getName()) && child.isDirectory())) {
+                    visible.add(child);
+                }
+            }
+            if (cur.depth() >= Math.max(0, maxDepth)) {
+                cur.json().put(visible.isEmpty() ? "children" : "truncated", visible.isEmpty() ? List.of() : true);
+                continue;
+            }
+            visible.sort(Comparator.comparing(FilePath::getName));
+            List<Map<String, Object>> children = new ArrayList<>();
+            for (FilePath child : visible) {
+                if (remaining-- <= 0) {
+                    cur.json().put("truncated", true);
+                    break;
+                }
+                Map<String, Object> childNode = new LinkedHashMap<>();
+                childNode.put("name", child.getName());
+                if (child.isDirectory()) {
+                    childNode.put("type", "directory");
+                    queue.add(new TreeItem(child, cur.depth() + 1, childNode));
+                } else {
+                    childNode.put("type", "file");
+                    childNode.put("size", child.length());
+                }
+                children.add(childNode);
+            }
+            cur.json().put("children", children);
+        }
+        return JSONObject.fromObject(rootNode);
     }
 
     /**
