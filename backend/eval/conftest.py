@@ -8,6 +8,12 @@ import pytest
 EVAL_THROTTLE_SECONDS = get_env("EVAL_THROTTLE_SECONDS")
 
 
+def _parse_throttle_seconds(raw_value: str) -> float:
+    """Parse EVAL_THROTTLE_SECONDS, defaulting to 0.0 when unset or blank."""
+    cleaned = (raw_value or "").strip()
+    return float(cleaned) if cleaned else 0.0
+
+
 @pytest.fixture(autouse=True)
 async def api_rate_limit_throttle():
     """
@@ -16,7 +22,7 @@ async def api_rate_limit_throttle():
     """
     yield
 
-    throttle_seconds = float(EVAL_THROTTLE_SECONDS)
+    throttle_seconds = _parse_throttle_seconds(EVAL_THROTTLE_SECONDS)
     print(f"\n[Throttle] Waiting {throttle_seconds}s to respect API rate limits...")
     await asyncio.sleep(throttle_seconds)
 
