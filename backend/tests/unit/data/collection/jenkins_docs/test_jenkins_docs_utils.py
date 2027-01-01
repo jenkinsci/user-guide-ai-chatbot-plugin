@@ -93,3 +93,24 @@ def test_extract_page_content_container(html, expected_content, expected_class):
         assert isinstance(result, str)
         assert expected_content in result
         assert expected_class in result
+
+
+@pytest.mark.parametrize(
+    "body, expected_title",
+    [
+        # 1. Page without a heading → the page title is used
+        ("<p>Steps</p>", "Zulip Plugin"),
+        # 2. Page with its own heading → left as it is
+        ("<h1>Pipeline Syntax</h1><p>Steps</p>", "Pipeline Syntax"),
+    ],
+)
+def test_extract_page_content_container_keeps_title(body, expected_title):
+    soup = BeautifulSoup(
+        "<html><head><title>\nZulip Plugin\n</title></head>"
+        f'<body><div class="col-lg-9">{body}</div></body></html>',
+        "html.parser",
+    )
+
+    result = BeautifulSoup(extract_page_content_container(soup), "html.parser")
+
+    assert [h1.get_text() for h1 in result.find_all("h1")] == [expected_title]
