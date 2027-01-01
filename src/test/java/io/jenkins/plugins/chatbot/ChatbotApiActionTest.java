@@ -13,14 +13,19 @@ import hudson.Launcher;
 import hudson.model.AbstractBuild;
 import hudson.model.BuildListener;
 import hudson.model.FreeStyleProject;
+import hudson.model.labels.LabelAtom;
+import hudson.slaves.DumbSlave;
 import hudson.util.Secret;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import net.sf.json.JSONArray;
 import net.sf.json.JSONObject;
 import org.htmlunit.WebResponse;
 import org.jenkinsci.plugins.plaincredentials.impl.StringCredentialsImpl;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.TestBuilder;
@@ -85,6 +90,39 @@ class ChatbotApiActionTest {
         assertFalse(tree.contains(".git"));
         assertFalse(tree.contains("node_modules"));
         assertFalse(tree.contains("target"));
+        assertFalse(tree.contains(".venv"));
+        assertFalse(tree.contains("__pycache__"));
+        assertFalse(tree.contains(".gradle"));
+        assertTrue(tree.contains("\"node\":\"built-in\""));
+        assertTrue(tree.contains("Panel.tsx"));
+        FilePath ws = j.jenkins
+                .getItemByFullName("app", FreeStyleProject.class)
+                .getLastBuild()
+                .getWorkspace();
+        assertTrue(ChatbotApiAction.buildDirectoryTree(ws, 1, 50).toString().contains("\"truncated\":true"));
+        assertTrue(ChatbotApiAction.buildDirectoryTree(ws, 10, 1).getBoolean("truncated"));
+    }
+
+    @Test
+    void deduplicatesPipelineWorkspacesAndSupportsRemoteAgent(JenkinsRule j) throws Exception {
+        configureSecret();
+        DumbSlave agent = j.createOnlineSlave(LabelAtom.get("remote-agent"));
+        WorkflowJob pipe = j.createProject(WorkflowJob.class, "multi-pipe");
+        pipe.setDefinition(new CpsFlowDefinition(
+                "node('built-in') { writeFile file: 'Jenkinsfile', text: 'p'; writeFile file: 'src/main/java/App.java', text: 'class A {}' }\nnode('built-in') { writeFile file: 'README.md', text: 'r' }\nnode('remote-agent') { writeFile file: 'Remote.txt', text: 'ok' }",
+                true));
+        j.buildAndAssertSuccess(pipe);
+        JSONArray list = JSONArray.fromObject(get(j, "workspaceTree?jobName=multi-pipe&buildNumber=1", validToken())
+                .getContentAsString());
+        assertEquals(2, list.size());
+        JSONObject first = list.getJSONObject(0);
+        assertEquals("built-in", first.getString("node"));
+        assertTrue(first.toString().contains("App.java") && first.toString().contains("README.md"));
+        assertEquals(agent.getNodeName(), list.getJSONObject(1).getString("node"));
+        assertEquals(
+                "class A {}",
+                readFile(j, "multi-pipe", 1, first.getString("workspaceId"), "src/main/java/App.java")
+                        .getString("content"));
     }
 
     @Test
@@ -131,6 +169,10 @@ class ChatbotApiActionTest {
                     throws InterruptedException, java.io.IOException {
                 FilePath workspace = build.getWorkspace();
                 workspace.child("src/App.java").write("class App {}", "UTF-8");
+                workspace.child("frontend/src/components/Panel.tsx").write("export {}", "UTF-8");
+                workspace.child(".venv/lib/site.py").write("x=1", "UTF-8");
+                workspace.child("__pycache__/mod.pyc").write("x=1", "UTF-8");
+                workspace.child(".gradle/cache.bin").write("x=1", "UTF-8");
                 workspace.child("big.txt").write("a".repeat(60_000), "UTF-8");
                 workspace.child("node_modules/lib.js").write("x", "UTF-8");
                 workspace.child(".git/HEAD").write("x", "UTF-8");
