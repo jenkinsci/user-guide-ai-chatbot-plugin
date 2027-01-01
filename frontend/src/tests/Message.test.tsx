@@ -73,6 +73,40 @@ describe("Message", () => {
       expect(screen.queryByRole("textbox")).toBeNull();
       expect(screen.getByText(data.content)).toBeDefined();
     });
+
+    test("renders user prompt text verbatim without stripping markdown characters", () => {
+      const rawPrompt = [
+        "Why does sh 'echo *foo*' fail?",
+        "Run `git status` #test",
+        "# Step 1",
+        "> quote",
+        "- list item",
+        "1. First",
+        "Check <version>1.0</version>, _var_, BUILD_NUMBER, and ~~old~~",
+        "See [Jenkins](https://www.jenkins.io)",
+        "```groovy",
+        "sh 'echo *'",
+        "```",
+      ].join("\n");
+
+      render(
+        <Message
+          message={new QuestionEntity({ ...data, content: rawPrompt })}
+          onEditConfirm={vi.fn()}
+        />,
+      );
+
+      const bubble = screen.getByText(
+        (_content, element) =>
+          element?.childNodes.length === 1 &&
+          element.firstChild?.nodeType === Node.TEXT_NODE &&
+          element.textContent === rawPrompt,
+      );
+      expect(bubble.textContent).toBe(rawPrompt);
+
+      fireEvent.click(screen.getByTitle("Edit Button"));
+      expect(screen.getByRole("textbox")).toHaveProperty("value", rawPrompt);
+    });
   });
 
   describe("answer", () => {
