@@ -63,8 +63,6 @@ export default function Message({
     setIsEditing(false);
   };
 
-  const cleanedResponse = message.content ? removeMd(message.content) : "";
-
   return (
     <Box
       className="message-row"
@@ -110,7 +108,7 @@ export default function Message({
           })}
         >
           {isUser
-            ? cleanedResponse
+            ? message.content
             : splitMessage(message.content).map((piece, index) =>
                 piece.kind === "code" ? (
                   <CodeBlock
