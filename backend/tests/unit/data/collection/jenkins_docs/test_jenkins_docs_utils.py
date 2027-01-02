@@ -75,7 +75,19 @@ def test_is_valid_url(url, base_url, expected):
             "Primary",
             "col-8",
         ),
-        # 5. No matching div → returns empty string
+        # 5. Pipeline Examples layout → app-container returned
+        (
+            '<div class="app-container"><p>Examples</p></div>',
+            "Examples",
+            "app-container",
+        ),
+        # 6. app-container is only used when no other div matches
+        (
+            '<div class="app-container"><div class="col-lg-9"><p>User content</p></div></div>',
+            "User content",
+            '<div class="col-lg-9">',
+        ),
+        # 7. No matching div → returns empty string
         (
             '<div class="col-12"><p>Irrelevant</p></div>',
             "",
