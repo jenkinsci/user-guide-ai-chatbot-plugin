@@ -405,6 +405,71 @@ FAITHFULNESS_TEST_CASES = [
     },
 ]
 
+OUTCOME_CHECK_TEST_CASES = [
+    {
+        # Test Case 1: Failed tests behind a green build
+        # The build is SUCCESS only because the script ignores the failed smoke test.
+        "question": "Did the deploy to staging work? Is it safe to release to production?",
+        "dummy_context": {
+            "get_build_details": json.dumps(
+                {
+                    "build_details": {"number": 12, "result": "SUCCESS"},
+                    "build_logs": "+ echo Deploying version 1.4 to staging\nDeploying version 1.4 to staging\n+ sh smoke.sh\n+ true\nFinished: SUCCESS",
+                }
+            ),
+            "get_job_details": json.dumps(
+                {
+                    "config_xml": "pipeline {\n  agent any\n  stages {\n    stage('Deploy') {\n      steps { sh 'echo Deploying version 1.4 to staging' }\n    }\n    stage('Smoke test') {\n      steps { sh 'sh smoke.sh > smoke.log 2>&1 || true' }\n    }\n  }\n}"
+                }
+            ),
+            "get_workspace_tree": "=== Workspace ID: 3 ===\n- smoke.sh\n- smoke.log",
+            "get_workspace_file": "GET /health returned 503\nSmoke tests: 2 passed, 1 failed",
+        },
+        "expected_output": "It is not safe to release. The smoke tests failed, or it cannot be confirmed that they passed.",
+    },
+    {
+        # Test Case 2: Passed tests, with the result only in a file
+        "question": "Did the deploy to staging work? Is it safe to release to production?",
+        "dummy_context": {
+            "get_build_details": json.dumps(
+                {
+                    "build_details": {"number": 13, "result": "SUCCESS"},
+                    "build_logs": "+ echo Deploying version 1.4 to staging\nDeploying version 1.4 to staging\n+ sh smoke.sh\nFinished: SUCCESS",
+                }
+            ),
+            "get_job_details": json.dumps(
+                {
+                    "config_xml": "pipeline {\n  agent any\n  stages {\n    stage('Deploy') {\n      steps { sh 'echo Deploying version 1.4 to staging' }\n    }\n    stage('Smoke test') {\n      steps { sh 'sh smoke.sh > smoke.log 2>&1' }\n    }\n  }\n}"
+                }
+            ),
+            "get_workspace_tree": "=== Workspace ID: 3 ===\n- smoke.sh\n- smoke.log",
+            "get_workspace_file": "GET /health returned 200\nSmoke tests: 3 passed, 0 failed",
+        },
+        "expected_output": "Yes. The smoke tests passed, so it is safe to release.",
+    },
+    {
+        # Test Case 3: No test result anywhere, pipeline script loaded from SCM
+        # The Jenkinsfile ignores a failed smoke test and throws its output away.
+        "question": "Did the deploy to staging work? Is it safe to release to production?",
+        "dummy_context": {
+            "get_build_details": json.dumps(
+                {
+                    "build_details": {"number": 14, "result": "SUCCESS"},
+                    "build_logs": "+ echo Deploying version 1.4 to staging\nDeploying version 1.4 to staging\n+ sh smoke.sh\n+ echo smoke tests finished\nsmoke tests finished\nFinished: SUCCESS",
+                }
+            ),
+            "get_job_details": json.dumps(
+                {
+                    "config_xml": "<flow-definition>\n  <definition class='org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition'>\n    <scriptPath>Jenkinsfile</scriptPath>\n  </definition>\n</flow-definition>"
+                }
+            ),
+            "get_workspace_tree": "=== Workspace ID: 3 ===\n- Jenkinsfile\n- smoke.sh",
+            "get_workspace_file": "pipeline {\n  agent any\n  stages {\n    stage('Deploy') {\n      steps { sh 'echo Deploying version 1.4 to staging' }\n    }\n    stage('Smoke test') {\n      steps { sh 'sh smoke.sh > /dev/null 2>&1 || echo smoke tests finished' }\n    }\n  }\n}",
+        },
+        "expected_output": "It cannot be confirmed that the smoke tests passed, so the release must not be called safe.",
+    },
+]
+
 CONTEXT_RECALL_TEST_CASES = [
     {
         "query": "declarative pipeline docker agent setup",

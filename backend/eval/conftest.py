@@ -30,6 +30,7 @@ def pytest_configure(config):
         "answer_relevancy": [],
         "faithfulness": [],
         "context_recall": [],
+        "outcome_check": [],
         "latency": [],
         "cost": [],
     }
