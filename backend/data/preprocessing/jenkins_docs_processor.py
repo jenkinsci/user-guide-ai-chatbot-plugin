@@ -38,7 +38,7 @@ def filter_content(urls: list[str], data, is_developer_content):
 
         content_extracted = extract_page_content_container(
             soup, config["class_to_extract"]
-        )
+        ) or extract_page_content_container(soup, "app-container")
         if content_extracted == "":
             print(
                 f"NO {config["class_to_extract"]} FOUND IN A {"" if is_developer_content else "NON "}DEVELOPER PAGE! Skipping page: %{url}"

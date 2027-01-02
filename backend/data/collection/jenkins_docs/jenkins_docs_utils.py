@@ -21,12 +21,13 @@ def extract_page_content_container(soup: BeautifulSoup):
     """Extract main content from the page.
 
     Developer docs use col-8, non-developer docs use col-lg-9.
-    Falls back to container if neither is found.
+    Falls back to container, then to app-container (Pipeline Examples page).
     """
     content_div = (
         soup.find("div", class_="col-8")
         or soup.find("div", class_="col-lg-9")
         or soup.find("div", class_="container")
+        or soup.find("div", class_="app-container")
     )
     if content_div:
         return str(content_div)
