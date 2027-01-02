@@ -4,6 +4,11 @@ from tests.mock_data.mock_collector_output_data import (
     COLLECTOR_OUTPUT_REDDIT_THREADS,
     COLLECTOR_OUTPUT_JENKINS_DOCS,
 )
+from tests.mock_data.expected_pipeline_output import (
+    EXPECTED_CHUNKS,
+    EXPECTED_CODE_BLOCKS,
+)
+from tests.pipeline_utils import count_chunks_per_document, read_json_folder
 from pathlib import Path
 from data.preprocessing.processors import start_processors
 from data.formatting.formatters import start_formatters
@@ -49,6 +54,14 @@ async def test_data_pipeline(tmp_path: Path):
     # Verifying outputs (chunks)
     chunks_dir = output_dir / "chunks"
 
-    for source in [*[s.value for s in SOURCES], "code_blocks"]:
-        source_dir = chunks_dir / source
-        assert source_dir.exists()
+    for source in SOURCES:
+        chunks = read_json_folder(chunks_dir / source.value)
+        assert count_chunks_per_document(chunks) == EXPECTED_CHUNKS[source]
+
+    expected_code_blocks = {
+        code_block_id: chunk_count
+        for source in SOURCES
+        for code_block_id, chunk_count in EXPECTED_CODE_BLOCKS[source].items()
+    }
+    code_block_chunks = read_json_folder(chunks_dir / "code_blocks")
+    assert count_chunks_per_document(code_block_chunks) == expected_code_blocks
