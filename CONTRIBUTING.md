@@ -49,7 +49,7 @@ See [IDE configuration](https://www.jenkins.io/doc/developer/development-environ
 
 ### Backend
 
-Copy `backend/.env.example` to `backend/.env`, then set `JWT_SECRET_KEY` and the API keys for your LLM provider. Correct the example's quoting by setting `ALLOW_ORIGINS='["http://localhost:5173", "http://localhost:5172"]'` before starting the backend. If you use pyenv and don't have 3.14 installed, run `pyenv shell 3.12` (or 3.13) first, because `backend/.python-version` asks for 3.14. After that:
+Copy `backend/.env.example` to `backend/.env`, then set `JWT_SECRET_KEY` and the API keys for your LLM provider. If you use pyenv and don't have 3.14 installed, run `pyenv shell 3.12` (or 3.13) first, because `backend/.python-version` asks for 3.14. After that:
 
 ```
 cd backend
