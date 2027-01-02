@@ -211,6 +211,17 @@ export default function ChatView({
             try {
               const data = JSON.parse(line);
 
+              // Handle errors sent by the backend during streaming.
+              if (data["event"] === "error") {
+                console.error("Message generation failed:", data["detail"]);
+
+                setErrorMessage(
+                  "Failed to send the message. Please try again.",
+                );
+
+                break;
+              }
+
               if (data["qa_pair_data"]) {
                 actualQaPairId = data["qa_pair_data"];
               }

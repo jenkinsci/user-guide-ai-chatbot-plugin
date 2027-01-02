@@ -157,3 +157,41 @@ test("keeps the newly selected chat open when deletion of the previous chat fini
     payload: { chat_id: chatB.id, content: prompt },
   });
 });
+
+test("displays an error when message generation fails during streaming", async () => {
+  const prompt = "Explain Jenkins pipelines";
+  const newChat = { ...savedChat, id: 3, title: prompt };
+
+  const stream = [
+    'data: {"event":"started","qa_pair_id":10}\n\n',
+    'data: {"event":"chunk","content":"Partial answer"}\n\n',
+    'data: {"event":"error","detail":"Generation failed"}\n\n',
+  ].join("");
+
+  mockApiResponses([
+    ["GET chats?limit=20&offset=0", Response.json({ items: [] })],
+    ["POST chats", Response.json(newChat)],
+    ["GET context/3/last-upload", Response.json({ last_upload_at: null })],
+    ["POST messages/send", new Response(stream)],
+  ]);
+
+  renderPanel();
+
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: prompt },
+  });
+
+  fireEvent.click(screen.getByTitle("Send message"));
+
+  // Confirm that the streamed chunk reaches the UI.
+  expect(await screen.findByText("Partial answer")).toBeTruthy();
+
+  // The backend error should be shown to the user.
+  expect(
+    await screen.findByText(
+      "Failed to send the message. Please try again.",
+      {},
+      { timeout: 3000 },
+    ),
+  ).toBeTruthy();
+});
