@@ -98,7 +98,7 @@ function TestChatView({ activeChatId }: { activeChatId: number | null }) {
       onCreateChat={vi.fn()}
       inputValue={draft}
       setInputValue={setDraft}
-      onSendFailedAfterLeaving={vi.fn()}
+      onErrorAfterLeaving={vi.fn()}
     />
   );
 }
@@ -397,7 +397,8 @@ test("an open edit of an old turn keeps its text through a reload of several pag
   };
   fireEvent.change(composer(), { target: { value: "Hello" } });
   fireEvent.click(screen.getByTitle("Send message"));
-  await screen.findByTitle("Send message");
+  // Two pages with over 100 turns take a while to render here
+  await screen.findByTitle("Send message", {}, { timeout: 5000 });
 
   expect(olderPages).toBe(1);
   expect(screen.getByDisplayValue("My edit")).toBeDefined();
@@ -578,3 +579,74 @@ test("a saved send is not reported as failed when only an older page fails to lo
   await screen.findByTitle("Send message");
   expect(composer().value).toBe("");
 }, 20_000);
+
+test.each(["Edit", "Retry"])(
+  "%s that fails keeps the open edits of later turns",
+  async (action) => {
+    turnIds = range(1, 10);
+    await openChat();
+    sendMessage = async () => {
+      throw new ApiError(500);
+    };
+    openEdit(8, "Failed edit");
+    confirmEdit();
+    await screen.findByText(/^Failed to send/);
+    await screen.findByTitle("Send message");
+    fireEvent.change(screen.getByDisplayValue("Failed edit"), {
+      target: { value: "Longer failed edit" },
+    });
+    // Turn 8 has an edit box in place of its text
+    fireEvent.click(screen.getAllByTitle("Edit Button").at(-1)!);
+    fireEvent.change(screen.getByDisplayValue("Question 10."), {
+      target: { value: "Unsent edit" },
+    });
+
+    if (action === "Edit") {
+      openEdit(5, "Another edit");
+      fireEvent.click(screen.getAllByTitle("Confirm Edit Button")[0]);
+    } else {
+      fireEvent.click(screen.getAllByTitle("Retry Button")[4]);
+    }
+    await screen.findByTitle("Stop answer");
+    await screen.findByTitle("Send message");
+
+    expect(screen.getByDisplayValue("Longer failed edit")).toBeDefined();
+    expect(screen.getByDisplayValue("Unsent edit")).toBeDefined();
+    if (action === "Edit")
+      expect(screen.getByDisplayValue("Another edit")).toBeDefined();
+  },
+);
+
+test("an edit that was saved drops the open edits of the turns it removed", async () => {
+  turnIds = range(1, 10);
+  await openChat();
+  openEdit(8, "Unsent edit");
+  openEdit(5, "Question 11.");
+  sendMessage = loseResponse(() => {
+    turnIds = [...range(1, 4), 11];
+  });
+
+  fireEvent.click(screen.getAllByTitle("Confirm Edit Button")[0]);
+
+  await screen.findByText(/^Lost the connection/);
+  await screen.findByTitle("Send message");
+  expect(shownTurnIds()).toEqual([...range(1, 4), 11]);
+  expect(screen.queryByText("Unsent edit")).toBeNull();
+  expect(screen.queryByDisplayValue("Unsent edit")).toBeNull();
+});
+
+test("an open edit keeps its text when another tab removes its turn", async () => {
+  turnIds = range(1, 10);
+  await openChat();
+  openEdit(7, "My edit");
+
+  // The chat reloads after the other tab replaced turns 4 to 10
+  sendMessage = loseResponse(() => {
+    turnIds = [1, 2, 3, 11, 12];
+    questions[12] = "Next question";
+  });
+  send("Next question");
+
+  await screen.findByText(/^Lost the connection/);
+  expect(screen.getByText("My edit")).toBeDefined();
+});

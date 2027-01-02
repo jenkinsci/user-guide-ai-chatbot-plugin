@@ -1,4 +1,11 @@
-import React, { useEffect, useRef, useLayoutEffect, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Stack, Box, CircularProgress } from "@mui/material";
 import type { QAPairEntity, QuestionEntity } from "../../../../models/models";
 import Message from "./Message/Message";
@@ -15,13 +22,58 @@ const formatGroupDate = (dateString: string | Date) => {
   });
 };
 
+// Skips turns that did not change, so typing stays fast in a long chat
+const QAPair = memo(function QAPair({
+  qaPair,
+  editText,
+  onEditTextChange,
+  onEditConfirm,
+  onRetry,
+  actionsDisabled,
+}: {
+  qaPair: QAPairEntity;
+  editText?: string;
+  onEditTextChange: (qaPairId: number, text: string | null) => void;
+  onEditConfirm: (m: QuestionEntity, newText: string) => void;
+  onRetry: (m: QuestionEntity) => void;
+  actionsDisabled: boolean;
+}) {
+  return (
+    <Box
+      className="qa-pair-group"
+      data-date={formatGroupDate(qaPair.createdAt)}
+      sx={{ display: "flex", flexDirection: "column", gap: 2 }}
+    >
+      {qaPair.question && (
+        <Message
+          key={`question-${qaPair.id}`}
+          message={qaPair.question}
+          onEditConfirm={onEditConfirm}
+          editText={editText}
+          onEditTextChange={(text) => onEditTextChange(qaPair.id, text)}
+          actionsDisabled={actionsDisabled}
+        />
+      )}
+      {qaPair.answer && qaPair.answer.content.length > 0 && (
+        <Message
+          key={`answer-${qaPair.answer.id}`}
+          message={qaPair.answer}
+          onRetry={() => onRetry(qaPair.question!)}
+          actionsDisabled={actionsDisabled}
+        />
+      )}
+    </Box>
+  );
+});
+
 export default function ChatContent({
   messages,
   isBotReasoning,
   actionsDisabled,
   onEditMessage,
   onRetryMessage,
-  failedEdits,
+  edits,
+  onEditTextChange,
   onLoadOlder,
   isLoadingOlder = false,
   hasMoreOlder = false,
@@ -31,7 +83,8 @@ export default function ChatContent({
   actionsDisabled: boolean;
   onEditMessage: (m: QuestionEntity, newText: string) => void;
   onRetryMessage: (m: QuestionEntity) => void;
-  failedEdits: Record<number, string>;
+  edits: Record<number, string>;
+  onEditTextChange: (qaPairId: number, text: string | null) => void;
   onLoadOlder: () => void;
   isLoadingOlder?: boolean;
   hasMoreOlder?: boolean;
@@ -141,13 +194,22 @@ export default function ChatContent({
     };
   }, []);
 
-  const onEditConfirm = (message: QuestionEntity, newText: string) => {
-    onEditMessage(message, newText);
-  };
+  // Both change on every render, which would redraw every turn
+  const handlersRef = useRef({ onEditMessage, onRetryMessage });
+  useLayoutEffect(() => {
+    handlersRef.current = { onEditMessage, onRetryMessage };
+  });
 
-  const onRetry = (message: QuestionEntity) => {
-    onRetryMessage(message);
-  };
+  const onEditConfirm = useCallback(
+    (message: QuestionEntity, newText: string) =>
+      handlersRef.current.onEditMessage(message, newText),
+    [],
+  );
+
+  const onRetry = useCallback(
+    (message: QuestionEntity) => handlersRef.current.onRetryMessage(message),
+    [],
+  );
 
   return (
     <Box
@@ -186,35 +248,15 @@ export default function ChatContent({
           <div>No messages</div>
         ) : (
           messages.map((m) => (
-            <Box
+            <QAPair
               key={`qa-pair-${m.id}`}
-              className="qa-pair-group"
-              data-date={formatGroupDate(m.createdAt)}
-              sx={{ display: "flex", flexDirection: "column", gap: 2 }}
-            >
-              {m.question && (
-                <Message
-                  // A failed edit opens a new box, so its text is not lost to old state
-                  key={
-                    m.id in failedEdits
-                      ? `question-${m.id}-failed-edit`
-                      : `question-${m.id}`
-                  }
-                  message={m.question}
-                  onEditConfirm={onEditConfirm}
-                  failedEditText={failedEdits[m.id]}
-                  actionsDisabled={actionsDisabled}
-                />
-              )}
-              {m.answer && m.answer.content.length > 0 && (
-                <Message
-                  key={`answer-${m.answer.id}`}
-                  message={m.answer}
-                  onRetry={() => onRetry(m.question!)}
-                  actionsDisabled={actionsDisabled}
-                />
-              )}
-            </Box>
+              qaPair={m}
+              editText={edits[m.id]}
+              onEditTextChange={onEditTextChange}
+              onEditConfirm={onEditConfirm}
+              onRetry={onRetry}
+              actionsDisabled={actionsDisabled}
+            />
           ))
         )}
 

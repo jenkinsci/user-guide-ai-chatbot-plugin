@@ -97,9 +97,7 @@ export default function Panel({
           onCreateChat={(chat) => onCreateChat(chat, chatViewKey)}
           inputValue={draft}
           setInputValue={setDraft}
-          onSendFailedAfterLeaving={() =>
-            setErrorMessage("A message in another chat failed to send.")
-          }
+          onErrorAfterLeaving={setErrorMessage}
         />
         <ChatList
           chats={chats}

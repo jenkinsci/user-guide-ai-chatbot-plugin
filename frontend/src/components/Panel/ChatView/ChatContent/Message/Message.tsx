@@ -11,8 +11,9 @@ import { copyText } from "./copyText";
 interface QuestionMessageProps {
   message: QuestionEntity;
   onEditConfirm: (message: QuestionEntity, newText: string) => void;
-  // Opens the edit box with this text, from an edit of this question that failed
-  failedEditText?: string;
+  // The text in the edit box, which is open while this is set
+  editText?: string;
+  onEditTextChange: (text: string | null) => void;
   onRetry?: never;
 }
 
@@ -20,7 +21,8 @@ interface AnswerMessageProps {
   message: AnswerEntity;
   onRetry: () => void;
   onEditConfirm?: never;
-  failedEditText?: never;
+  editText?: never;
+  onEditTextChange?: never;
 }
 
 export type MessageProps = (QuestionMessageProps | AnswerMessageProps) & {
@@ -39,13 +41,12 @@ export default function Message({
   message,
   onRetry,
   onEditConfirm,
-  failedEditText,
+  editText,
+  onEditTextChange,
   actionsDisabled = false,
 }: MessageProps) {
   const isUser = message instanceof QuestionEntity;
   const [copied, setCopied] = useState(false);
-  const [isEditing, setIsEditing] = useState(failedEditText !== undefined);
-  const [editValue, setEditValue] = useState(failedEditText ?? message.content);
 
   const handleCopy = async () => {
     if (await copyText(message.content)) {
@@ -54,22 +55,11 @@ export default function Message({
     }
   };
 
-  const handleStartEdit = () => {
-    setEditValue(message.content);
-    setIsEditing(true);
-  };
-
-  const handleCancelEdit = () => {
-    setEditValue(message.content);
-    setIsEditing(false);
-  };
-
   const handleConfirmEdit = () => {
-    const trimmed = editValue.trim();
+    const trimmed = editText?.trim();
     // Keep the box open while an answer runs, so the edited text is not lost
     if (!trimmed || !onEditConfirm || actionsDisabled) return;
     onEditConfirm(message, trimmed);
-    setIsEditing(false);
   };
 
   const cleanedResponse = message.content ? removeMd(message.content) : "";
@@ -83,13 +73,13 @@ export default function Message({
         alignItems: isUser ? "flex-end" : "flex-start",
       }}
     >
-      {isEditing ? (
+      {editText !== undefined ? (
         <EditInput
-          editValue={editValue}
-          handleCancelEdit={handleCancelEdit}
+          editValue={editText}
+          handleCancelEdit={() => onEditTextChange?.(null)}
           handleConfirmEdit={handleConfirmEdit}
           confirmDisabled={actionsDisabled}
-          setEditValue={setEditValue}
+          setEditValue={(text) => onEditTextChange?.(text)}
         />
       ) : (
         <Box
@@ -135,7 +125,7 @@ export default function Message({
         </Box>
       )}
 
-      {!isEditing && (
+      {editText === undefined && (
         <Box
           sx={{
             display: "flex",
@@ -156,7 +146,7 @@ export default function Message({
           <MessageActions
             copied={copied}
             handleCopy={handleCopy}
-            handleStartEdit={handleStartEdit}
+            handleStartEdit={() => onEditTextChange?.(message.content)}
             isUser={isUser}
             actionsDisabled={actionsDisabled}
             onRetry={() => onRetry!()}
