@@ -1,9 +1,10 @@
-from urllib.parse import urlparse
+from urllib.parse import urldefrag, urlparse
 from bs4 import BeautifulSoup
 
 
 def normalize_url(url: str):
-    """Normalize URL by adding trailing slash for non-HTML pages."""
+    """Drop the section fragment and add a trailing slash for non-HTML pages."""
+    url = urldefrag(url).url
     if ".html" not in url and not url.endswith("/"):
         url += "/"
     return url
