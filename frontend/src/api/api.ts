@@ -1,3 +1,20 @@
+export class ApiError extends Error {
+  status: number;
+  // The error code from the backend, if it sent one
+  code?: string;
+
+  constructor(status: number, code?: string) {
+    super(`HTTP Error: ${status}`);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const toApiError = async (response: Response) => {
+  const body = await response.json().catch(() => null);
+  return new ApiError(response.status, body?.detail?.code);
+};
+
 interface ApiRequestParams {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
@@ -45,7 +62,7 @@ export const devApiCall = async ({
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP Error: ${response.status}`);
+      throw await toApiError(response);
     }
 
     return response;
@@ -83,7 +100,7 @@ export const proxyApiCall = async ({
     });
 
     if (!response.ok) {
-      throw new Error(`HTTP Error: ${response.status}`);
+      throw await toApiError(response);
     }
 
     return response;

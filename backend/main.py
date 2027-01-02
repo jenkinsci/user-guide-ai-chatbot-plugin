@@ -4,8 +4,10 @@ from manage_env import verify_env_variables, get_env_as_list, get_env
 from contextlib import asynccontextmanager
 from database import db_engine, Base
 from fastapi import FastAPI
+from sqlalchemy import inspect, text
 from psycopg_pool import AsyncConnectionPool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+from services.runs import ChatRuns
 
 verify_env_variables()
 
@@ -22,6 +24,18 @@ async def app_lifespan(app: FastAPI):
 
     async with db_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        # create_all does not add columns to tables that already exist. Checked
+        # first, since ALTER TABLE locks the table even when the column is there
+        qa_pair_columns = await connection.run_sync(
+            lambda sync: {c["name"] for c in inspect(sync).get_columns("qa_pairs")}
+        )
+        if "runs_tagged" not in qa_pair_columns:
+            await connection.execute(
+                text(
+                    "ALTER TABLE qa_pairs ADD COLUMN IF NOT EXISTS "
+                    "runs_tagged BOOLEAN NOT NULL DEFAULT FALSE"
+                )
+            )
 
     print("[+] Database tables are ready!")
 
@@ -42,9 +56,13 @@ async def app_lifespan(app: FastAPI):
         await checkpointer.setup()
 
         app.state.agent_checkpointer = checkpointer
+        app.state.chat_runs = ChatRuns()
         print("[+] LangGraph checkpointer is ready!")
 
         yield
+
+        # Stop running answers while the checkpointer can still save them
+        await app.state.chat_runs.shutdown()
 
     print("[*] Shutting down application and closing database engine...")
     await db_engine.dispose()

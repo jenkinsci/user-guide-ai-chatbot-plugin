@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import Message from "../components/Panel/ChatView/ChatContent/Message/Message";
 import { AnswerEntity, QuestionEntity } from "../models/models";
 
@@ -12,11 +13,36 @@ const data = {
 
 afterEach(cleanup);
 
+// Holds the edit text like ChatView does
+function TestQuestion({
+  message,
+  onEditConfirm,
+}: {
+  message: QuestionEntity;
+  onEditConfirm: (message: QuestionEntity, newText: string) => void;
+}) {
+  const [editText, setEditText] = useState<string | null>(null);
+  return (
+    <Message
+      message={message}
+      editText={editText ?? undefined}
+      onEditTextChange={setEditText}
+      onEditConfirm={(question, newText) => {
+        setEditText(null);
+        onEditConfirm(question, newText);
+      }}
+    />
+  );
+}
+
 describe("Message", () => {
   describe("question", () => {
     test("opens an edit box with the current text", () => {
       render(
-        <Message message={new QuestionEntity(data)} onEditConfirm={vi.fn()} />,
+        <TestQuestion
+          message={new QuestionEntity(data)}
+          onEditConfirm={vi.fn()}
+        />,
       );
 
       fireEvent.click(screen.getByTitle("Edit Button"));
@@ -27,7 +53,7 @@ describe("Message", () => {
     test("confirms the trimmed text on Enter", () => {
       const onEditConfirm = vi.fn();
       const question = new QuestionEntity(data);
-      render(<Message message={question} onEditConfirm={onEditConfirm} />);
+      render(<TestQuestion message={question} onEditConfirm={onEditConfirm} />);
 
       fireEvent.click(screen.getByTitle("Edit Button"));
       const input = screen.getByRole("textbox");
@@ -41,7 +67,7 @@ describe("Message", () => {
     test("does not confirm an empty edit", () => {
       const onEditConfirm = vi.fn();
       render(
-        <Message
+        <TestQuestion
           message={new QuestionEntity(data)}
           onEditConfirm={onEditConfirm}
         />,
@@ -58,7 +84,7 @@ describe("Message", () => {
     test("cancels the edit when Escape is pressed", () => {
       const onEditConfirm = vi.fn();
       render(
-        <Message
+        <TestQuestion
           message={new QuestionEntity(data)}
           onEditConfirm={onEditConfirm}
         />,

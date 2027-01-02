@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Box, Drawer } from "@mui/material";
 import Header from "./Header/Header";
 import type { ChatEntity } from "../../models/models";
 import ChatList from "./ChatList/ChatList";
 import ChatView from "./ChatView/ChatView";
+import ErrorBanner from "../ErrorBanner";
 
 interface ChatPanelProps {
   isOpen: boolean;
@@ -21,21 +22,36 @@ export default function Panel({
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
   const [chats, setChats] = useState<ChatEntity[]>([]);
   const [isListOpen, setIsListOpen] = useState(false);
+  // Changes only when the user opens another chat, so the chat view starts fresh
+  // for it. A chat created by sending the first message keeps the same view.
+  const [chatViewKey, setChatViewKey] = useState(0);
+  const chatViewKeyRef = useRef(0);
+  // Kept here because opening another chat replaces the chat view
+  const [draft, setDraft] = useState("");
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const onCreateChat = (chat: ChatEntity) => {
+  const openChat = (chatId: number | null) => {
+    // New Chat also starts a fresh view while the first chat is being created.
+    if (chatId === null || chatId !== activeChatId) {
+      setActiveChatId(chatId);
+      chatViewKeyRef.current += 1;
+      setChatViewKey(chatViewKeyRef.current);
+    }
+    setIsListOpen(false);
+  };
+
+  const onCreateChat = (chat: ChatEntity, viewKey: number) => {
     setChats((prev) => [chat, ...prev]);
-    setActiveChatId(chat.id);
+    // The user may have opened another chat, or a new one, while this one was
+    // being created, so only the view that created it opens it
+    if (viewKey === chatViewKeyRef.current) {
+      setActiveChatId((active) => (active === null ? chat.id : active));
+    }
   };
 
-  const handleNewChat = () => {
-    setActiveChatId(null);
-    setIsListOpen(false);
-  };
+  const handleNewChat = () => openChat(null);
 
-  const handleSelectChat = (chat: ChatEntity) => {
-    setActiveChatId(chat.id);
-    setIsListOpen(false);
-  };
+  const handleSelectChat = (chat: ChatEntity) => openChat(chat.id);
 
   const handleChatDeleted = (chatId: number) => {
     setActiveChatId((currentId) => (currentId === chatId ? null : currentId));
@@ -75,7 +91,14 @@ export default function Panel({
           minHeight: 0,
         }}
       >
-        <ChatView activeChatId={activeChatId} onCreateChat={onCreateChat} />
+        <ChatView
+          key={chatViewKey}
+          activeChatId={activeChatId}
+          onCreateChat={(chat) => onCreateChat(chat, chatViewKey)}
+          inputValue={draft}
+          setInputValue={setDraft}
+          onErrorAfterLeaving={setErrorMessage}
+        />
         <ChatList
           chats={chats}
           setChats={setChats}
@@ -84,6 +107,10 @@ export default function Panel({
           onSelectChat={handleSelectChat}
           onNewChat={handleNewChat}
           onChatDeleted={handleChatDeleted}
+        />
+        <ErrorBanner
+          message={errorMessage}
+          handleCloseError={() => setErrorMessage(null)}
         />
       </Box>
     </Drawer>
