@@ -1,6 +1,6 @@
 # Evaluation
 
-The Jenkins agent evaluation system is built using the **DeepEval** framework combined with **pytest**. The suite is designed to test the agent against four key pillars, using parameterized test cases (defined in `test_cases.py`) that simulate real-world problem-solving scenarios and logic traps.
+The Jenkins agent evaluation system is built using the **DeepEval** framework combined with **pytest**. The suite is designed to test the agent against five key pillars, using parameterized test cases (defined in `test_cases.py`) that simulate real-world problem-solving scenarios and logic traps.
 
 ## 1. Answer Relevancy
 - **File:** `test_answer_relevancy.py`
@@ -25,3 +25,9 @@ The Jenkins agent evaluation system is built using the **DeepEval** framework co
 - **Goal:** Ensure that end-to-end (E2E) operations meet budget and time constraints.
 - **Metrics:** Custom classes `AgentLatencyMetric` and `AgentCostMetric`.
 - **Key detail:** The test tracks execution time in seconds and calculates actual costs by counting input and output tokens (multiplied by the prices defined in the environment). It fails if the latency exceeds the `max_latency` or if the cost exceeds the `max_cost` defined for that specific scenario.
+
+## 5. Outcome Check
+- **File:** `test_outcome_check.py`
+- **Goal:** Check that the agent reaches the right verdict when asked whether a build worked or is safe to release.
+- **Metrics:** `GEval`
+- **Key detail:** Each case has an `expected_output` with the right verdict. Faithfulness cannot catch a wrong verdict here, because it only looks at the data that the agent retrieved, not at the data that it should have retrieved.

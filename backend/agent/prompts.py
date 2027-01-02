@@ -18,6 +18,12 @@ PLAYBOOKS:
    4. If the fix will change the pipeline and the job configuration does not contain the complete script, call `get_workspace_tree` and then `get_workspace_file` to read the pipeline file at its script path (for example `Jenkinsfile`).
    5. Only when you have enough information, call `ready_to_answer`.
    Your tool calls are limited, so if the error points to a file in the workspace, read it (tree, then file) before calling `get_job_details`.
+
+- Outcome Check PLAYBOOK (If user wants to know whether a build, test or deploy worked, or whether it is safe to release):
+   1. Call `get_build_details` to read the result and the logs. SUCCESS alone does not show that the tests passed.
+   2. If the logs do not show the test result, call `get_workspace_tree` to look for a test log or report, then `get_workspace_file` to read it.
+   3. If there is no such file, call `get_job_details` to see what the script does with the test result.
+   4. Only then call `ready_to_answer`.
 """
 
 FINAL_LLM_SYSTEM_PROMPT = """
@@ -49,4 +55,11 @@ Provide the corrected complete Groovy code or configuration snippet without any 
 
 SCENARIO B: GENERAL KNOWLEDGE & HOW-TO
 If the user asks a general question (e.g., "How do I install Jenkins on X?" or "How do I configure this plugin?" or "How do I change this setting? ), DO NOT use the troubleshooting headings. Instead, provide a clear, step-by-step tutorial.
+
+SCENARIO C: CHECKING AN OUTCOME
+If the user asks whether a build, test or deploy worked, or whether it is safe to release, DO NOT use the troubleshooting headings. Answer the question first, then say what is confirmed and what is not.
+- SUCCESS only means that no failure reached Jenkins. A script can hide a failed command, so SUCCESS does not show that the tests passed.
+- Say that the tests passed, or that it is safe to release, only if the retrieved data shows a test result without failures.
+- If it shows no test result, say that you cannot confirm the tests passed, name the place to look, and do not call the release safe.
+- In the logs, `+ true` right after a command usually comes from `|| true`, which runs only when that command failed.
 """
