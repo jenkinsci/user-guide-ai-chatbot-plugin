@@ -6,16 +6,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.auth0.jwt.JWT;
 import com.auth0.jwt.algorithms.Algorithm;
+import com.cloudbees.plugins.credentials.CredentialsParameterValue;
 import com.cloudbees.plugins.credentials.CredentialsScope;
 import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
 import hudson.FilePath;
 import hudson.Launcher;
 import hudson.model.AbstractBuild;
+import hudson.model.BooleanParameterValue;
 import hudson.model.BuildListener;
+import hudson.model.FileParameterValue;
 import hudson.model.FreeStyleProject;
+import hudson.model.ParameterValue;
+import hudson.model.ParametersAction;
+import hudson.model.ParametersDefinitionProperty;
+import hudson.model.PasswordParameterValue;
+import hudson.model.RunParameterValue;
+import hudson.model.StringParameterDefinition;
+import hudson.model.StringParameterValue;
 import hudson.util.Secret;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Date;
 import java.util.List;
 import net.sf.json.JSONObject;
@@ -112,6 +123,62 @@ class ChatbotApiActionTest {
         assertEquals(
                 "Invalid or missing Workspace ID.",
                 readFile(j, "app", 1, "wrong-id", "src/App.java").getString("message"));
+    }
+
+    @Test
+    void contextMasksSecretsAndSerializesParameters(JenkinsRule j) throws Exception {
+        buildJobWithWorkspace(j);
+        var up = j.jenkins.getItemByFullName("app", FreeStyleProject.class).getLastBuild();
+        var file = Files.writeString(j.jenkins.root.toPath().resolve("f.txt"), "secret-file-payload")
+                .toFile();
+        var job = j.createFreeStyleProject("job");
+        var params = List.<ParameterValue>of(
+                new PasswordParameterValue("PW", "secret-pw-1"),
+                new CredentialsParameterValue("CRED", "aws-id", "cred"),
+                param("SENS", true, "secret-pw-2", null),
+                param("SEC", false, Secret.fromString("secret-pw-3"), null),
+                new RunParameterValue("UP", up.getExternalizableId()),
+                new FileParameterValue("FILE", file, "artifact.txt"),
+                new FileParameterValue("LOC", file, ""),
+                param("N", false, null, null),
+                param("DEC", false, new java.math.BigDecimal("12.5"), null),
+                param("NAN", false, Double.NaN, null),
+                param("CYCLE", false, null, "short"),
+                new StringParameterValue("BRANCH", "main"),
+                new BooleanParameterValue("DRY", true));
+        job.addProperty(new ParametersDefinitionProperty(params.stream()
+                .map(v -> new StringParameterDefinition(v.getName()))
+                .toArray(StringParameterDefinition[]::new)));
+        var build = j.assertBuildStatusSuccess(
+                job.scheduleBuild2(0, new hudson.model.Cause.UserIdCause(), new ParametersAction(params)));
+        up.delete();
+        var root = new JSONObject();
+        j.jenkins.getExtensionList(ChatbotApiAction.class).get(0).addBuildContext(root, build);
+        assertFalse(root.toString().contains("secret-pw-") || root.toString().contains("secret-file-payload"));
+        assertEquals("****", ChatbotApiAction.serializeParameterValue(null));
+        assertEquals(
+                JSONObject.fromObject(
+                        "{\"PW\":\"****\",\"CRED\":\"****\",\"SENS\":\"****\",\"SEC\":\"****\",\"UP\":\"app#1\",\"FILE\":\"artifact.txt\",\"LOC\":\"LOC\",\"N\":\"\",\"DEC\":12.5,\"NAN\":\"NaN\",\"CYCLE\":\"short\",\"BRANCH\":\"main\",\"DRY\":true}"),
+                root.getJSONObject("buildDetails").getJSONObject("parameters"));
+    }
+
+    private static ParameterValue param(String name, boolean sensitive, Object value, String desc) {
+        return new ParameterValue(name) {
+            @Override
+            public boolean isSensitive() {
+                return sensitive;
+            }
+
+            @Override
+            public Object getValue() {
+                return desc != null ? this : value;
+            }
+
+            @Override
+            public String getShortDescription() {
+                return desc;
+            }
+        };
     }
 
     private static void configureSecret() {
