@@ -27,6 +27,12 @@ COLLECTOR_OUTPUT_PLUGIN_DOCS = {
         "jenkins_version_req": "2.361.4",
         "release_date": "2026-04-05T09:45:49.000Z",
     },
+    "short-readme": {
+        "content": '<div class="content"><div><p>Shows a badge with the latest build status on your job page.</p></div></div>',
+        "version": "1.0",
+        "jenkins_version_req": "2.440.3",
+        "release_date": "2024-09-24T11:26:33.000Z",
+    },
 }
 
 COLLECTOR_OUTPUT_REDDIT_THREADS = {
@@ -78,7 +84,17 @@ COLLECTOR_OUTPUT_REDDIT_THREADS = {
                             ],
                         }
                     ],
-                }
+                },
+                # Skipped, an answer needs at least 3 points
+                {
+                    "id": "t1_l0gzz01",
+                    "author": {"username": "example-user"},
+                    "content": '<div class="usertext-body may-blank-within md-container"><div class="md"><p>Check the webhook URL in the gogs settings.</p>\n</div>\n</div>',
+                    "points": 2,
+                    "create_date": "2024-04-20T16:10:00+00:00",
+                    "parent_id": "t3_1c8ndik",
+                    "replies": [],
+                },
             ],
             "comments_qty": 0,
             "points": 1,
@@ -165,7 +181,7 @@ COLLECTOR_OUTPUT_REDDIT_THREADS = {
                     "id": "t1_jnd54gh",
                     "author": {"username": "johntheh4cker"},
                     "content": '<div class="usertext-body may-blank-within md-container"><div class="md"><pre><code>#!/usr/bin/groovy\n</code></pre>\n<p>def call(Map stepParams) {\n    try {\n        checkout scm\n        executePylint(\n            failPylint: "${stepParams.failPylint}"\n        )\n    } catch (Exception e) {\n        echo "Pylint step has been failed"\n        echo e.toString()\n        throw e\n    }\n//    try{\n//        sonnarScanner.codeCoverage()\n//    } catch (Exception e) {\n//        echo "Failed while codecoverage"\n//        echo e.toString()\n//        throw e\n//    }\n//    try {\n//        sonnarScanner.sendReportToSonar(\n//            imageName: "${stepParams.imageName}"\n//        )\n//    } catch (Exception e) {\n//        notification.sendFailNotification(\n//            channelName: "${stepParams.slackChannelName}",\n//           environment: "${stepParams.environment}",\n//            message: "Job failed while sonarqube scanning"\n//        )\n//        echo "Failed while sonarqube scanning"\n//        echo e.toString()\n//        throw e\n//    }\n//    try{\n//        sonnarScanner.sonarQualityGate()\n//    } catch (Exception e) {\n//        echo "Failed while sonarQualityGate"\n//        echo e.toString()\n//        throw e\n//    }\n    try {\n        buildDockerImage(\n            imageName: "${stepParams.imageName}",\n            imageVersion: "${stepParams.imageVersion}",\n            imageRegistry: "${stepParams.imageRegistry}",\n            dockerFile: "${stepParams.dockerFile}",\n            environment: "${stepParams.environment}"\n        )\n    } catch (Exception e) {\n        echo "Image build step has been failed"\n        echo e.toString()\n        throw e\n    }</p>\n<pre><code>try {\n    executeDockerLinter(\n        imageName: "${stepParams.imageName}",\n        dockerFile: "${stepParams.dockerFile}",\n        failDockerLint: "${stepParams.failDockerLint}"\n    )\n} catch (Exception e) {\n    echo "Dockerfile linter step has been failed"\n    echo e.toString()\n    throw e\n}\n\ntry {\n    scanDockerImage(\n        imageName: "${stepParams.imageName}",\n        imageVersion: "${stepParams.imageVersion}",\n        imageRegistry: "${stepParams.imageRegistry}",\n        environment: "${stepParams.environment}"\n    )\n} catch (Exception e) {\n    echo "Image scanning step has been failed"\n    echo e.toString()\n    throw e\n}\n\ntry {\n    pushDockerImage(\n        imageName: "${stepParams.imageName}",\n        imageVersion: "${stepParams.imageVersion}",\n        imageRegistry: "${stepParams.imageRegistry}",\n        imageSecret: "${stepParams.imageSecret}",\n        environment: "${stepParams.environment}",\n        imageUser: "${stepParams.imageUser}"\n    )\n} catch (Exception e) {\n    echo "Image pushing step has been failed"\n    echo e.toString()\n    throw e\n}\n\nsuccessStageImageBuild(\n    imageName: "${stepParams.imageName}",\n    channelName: "${stepParams.channelName}",\n    environment: "${stepParams.environment}"\n)\n</code></pre>\n<p>}</p>\n<p>def executePylint(Map stepParams) {\n    stage("Executing pylint on python scripts") {\n        def rcIsTemplate = libraryResource "pylintrc"\n        writeFile file: "pylintrc", text: rcIsTemplate\n        def bcIsTemplate = libraryResource "pylint.sh"\n        writeFile file: "pylint.sh", text: bcIsTemplate\n        if("${stepParams.failPylint}" == true) {\n            sh "chmod +x pylint.sh &amp;&amp; ./pylint.sh"\n        } else {\n            sh "chmod +x pylint.sh &amp;&amp; ./pylint.sh || true"\n        }\n        recordIssues(tools: [pyLint(pattern: \'pylint.log\')])\n    }\n}</p>\n<p>def buildDockerImage(Map stepParams) {\n    stage("Building docker image for ${stepParams.imageName}") {\n        def finalImageName = "${stepParams.imageName}-${stepParams.environment}".replace(" ", "")\n        def finalImageTag = "${env.BRANCH_NAME}-${stepParams.imageVersion}.${env.BUILD_ID}".replace(" ", "")\n        if ("${stepParams.buildArgs}" == False) {\n            sh "docker build \\\n            -t ${stepParams.imageRegistry}/${finalImageName}:${finalImageTag} \\\n            -f ${stepParams.dockerFile} ."\n        } else {\n            withCredentials([usernamePassword(\n                credentialsId: \'gitlab-credentials\', \n                passwordVariable: \'GIT_PASS\', \n                usernameVariable: \'GIT_USER\')]) {\n                sh "docker build --build-arg GIT_USERNAME=${GIT_USER} \\\n                --build-arg GIT_PASSWORD=${GIT_PASS} \\\n                -t ${stepParams.imageRegistry}/${finalImageName}:${finalImageTag} \\\n                -f ${stepParams.dockerFile} ."\n            }\n        }\n    }\n}</p>\n<p>def executeDockerLinter(Map stepParams) {\n    stage("Checking dockerfile linting for ${stepParams.imageName}") {\n        def dcIsTemplate = libraryResource "hadolint.sh"\n        writeFile file: "hadolint.sh", text: dcIsTemplate\n        if("${stepParams.failDockerLint}" == true) {\n            sh "chmod +x hadolint.sh &amp;&amp; ./hadolint.sh ${stepParams.dockerFile}"\n        } else {\n            sh "chmod +x hadolint.sh &amp;&amp; ./hadolint.sh ${stepParams.dockerFile} || true" \n        }\n        recordIssues(tools: [checkStyle(name: \'Dockerlinter Report\')])\n    }\n}</p>\n<p>def scanDockerImage(Map stepParams) {\n    stage("Scanning docker image ${stepParams.imageName}") {\n        def finalImageName = "${stepParams.imageName}-${stepParams.environment}".replace(" ", "")\n        def finalImageTag = "${env.BRANCH_NAME}-${stepParams.imageVersion}.${env.BUILD_ID}".replace(" ", "")\n        aquaMicroscanner imageName: "${stepParams.imageRegistry}/${finalImageName}:${finalImageTag}",\n        notCompliesCmd: \'\',\n        onDisallowed: \'ignore\',\n        outputFormat: \'html\'\n    }\n}</p>\n<p>def pushDockerImage(Map stepParams) {\n    stage("Pushing docker image ${stepParams.imageName} to GCR") {\n        def finalImageName = "${stepParams.imageName}-${stepParams.environment}".replace(" ", "")\n        def finalimageTag = "${env.BRANCH_NAME}-${stepParams.imageVersion}.${env.BUILD_ID}".replace(" ", "")\n        withCredentials([file(credentialsId: "${stepParams.imageSecret}", variable: \'key\')]) {\n            sh "cp ${key} key.json || true"\n            sh "cat key.json | docker login -u ${stepParams.imageUser} --password-stdin <a href="https://gcr.io" rel="nofollow">https://gcr.io</a>"\n            sh "docker push ${stepParams.imageRegistry}/${finalImageName}:${finalimageTag}"\n            sh "docker tag ${stepParams.imageRegistry}/${finalImageName}:${finalimageTag} ${stepParams.imageRegistry}/${finalImageName}:latest"\n            sh "docker push ${stepParams.imageRegistry}/${finalImageName}:latest"\n            sh "docker rmi -f ${stepParams.imageRegistry}/${finalImageName}:latest ${stepParams.imageRegistry}/${finalImageName}:${finalimageTag}"\n        }\n    }\n}</p>\n<p>def successStageImageBuild(Map stepParams) {\n    stage("Sending notification for image build") {\n        notification.sendSuccessNotification(\n            slackChannel: "${stepParams.channelName}",\n            environment: "${stepParams.environment}",\n            message: "Succsssfully build and pushed the ${stepParams.imageName}"\n        )\n    }\n}</p>\n<p>Above is my groovy script please take a look. And <a href="https://pyLint.sh" rel="nofollow">pyLint.sh</a> is available in resource folder.<br/>\nThanks</p>\n</div>\n</div>',
-                    "points": 4,
+                    "points": 3,
                     "create_date": "2023-06-08T06:59:53+00:00",
                     "parent_id": "t3_143ltcv",
                     "replies": [
@@ -417,6 +433,18 @@ COLLECTOR_OUTPUT_DISCOURSE_TOPICS = {
                         {"id": "heart", "type": "emoji", "count": 1},
                     ],
                     "url": "/t/unable-to-setup-jenkins-in-amazon-ec2-instance/37029/2",
+                    "replies": [],
+                },
+                {
+                    "id": 55652,
+                    "post_number": 3,
+                    "username": "example-user",
+                    "content": "<p>Thanks, I will try again with Java 21.</p>",
+                    "is_solution": False,
+                    "reply_to_post_number": None,
+                    "created_at": "2026-05-26T21:02:10.114Z",
+                    "reactions": [{"id": "heart", "type": "emoji", "count": 1}],
+                    "url": "/t/unable-to-setup-jenkins-in-amazon-ec2-instance/37029/3",
                     "replies": [],
                 },
             ],
