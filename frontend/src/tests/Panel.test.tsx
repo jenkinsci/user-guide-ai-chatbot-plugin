@@ -170,7 +170,9 @@ test("New Chat stays open when a previous chat finishes being created", async ()
     ["GET context/1/last-upload", Response.json({ last_upload_at: null })],
     [
       "POST messages/send",
-      new Response('data: {"event":"chunk","content":"Old reply"}\n\ndata: {"event":"done"}\n\n'),
+      new Response(
+        'data: {"event":"chunk","content":"Old reply"}\n\ndata: {"event":"done"}\n\n',
+      ),
     ],
   ]);
   renderPanel();
@@ -302,8 +304,7 @@ test.each([
       ),
     );
     await startNewChat();
-    if (newDraft)
-      fireEvent.change(composer(), { target: { value: newDraft } });
+    if (newDraft) fireEvent.change(composer(), { target: { value: newDraft } });
     await act(async () => fail(new Error("HTTP Error: 502")));
 
     screen.getByText("A message in another chat failed to send.");
@@ -316,7 +317,9 @@ test("an answer that breaks off after the user left the chat is not reported", a
   const body = new ReadableStream({
     start(controller) {
       controller.enqueue(
-        new TextEncoder().encode('data: {"event":"started","qa_pair_id":8}\n\n'),
+        new TextEncoder().encode(
+          'data: {"event":"started","qa_pair_id":8}\n\n',
+        ),
       );
       breakOff = (error) => controller.error(error);
     },
@@ -333,4 +336,115 @@ test("an answer that breaks off after the user left the chat is not reported", a
     screen.queryByText("A message in another chat failed to send."),
   ).toBeNull();
   expect(composer().value).toBe("");
+});
+
+test("a message sent while Upload Context creates the chat goes to that chat", async () => {
+  let nextChatId = 1;
+  let finishCreating = () => {};
+  const creating = new Promise<void>((resolve) => {
+    finishCreating = resolve;
+  });
+  vi.mocked(apiCall).mockImplementation(async ({ method, path }) => {
+    if (method === "POST" && path === "chats") {
+      const id = nextChatId++;
+      await creating;
+      return Response.json({ ...savedChat, id });
+    }
+    if (path === "messages/send")
+      return new Response(
+        'data: {"event":"started","qa_pair_id":7}\n' +
+          'data: {"content":"The reply"}\n' +
+          'data: {"event":"done"}\n',
+      );
+    return Response.json({ last_upload_at: null, items: [] });
+  });
+  renderPanel();
+
+  fireEvent.click(screen.getByTitle("Upload Context"));
+  fireEvent.change(screen.getByRole("textbox"), {
+    target: { value: "Why did it fail?" },
+  });
+  fireEvent.click(screen.getByTitle("Send message"));
+  finishCreating();
+
+  await screen.findByText("The reply");
+  const requests = vi.mocked(apiCall).mock.calls.map(([request]) => request);
+  expect(requests.filter(({ path }) => path === "chats")).toHaveLength(1);
+  expect(requests).toContainEqual({
+    method: "POST",
+    path: "messages/send",
+    payload: { chat_id: 1, content: "Why did it fail?" },
+  });
+});
+
+test("a send that fails after its chat was deleted does not show that chat again", async () => {
+  let failSend = () => {};
+  const sending = new Promise<Response>((_, reject) => {
+    failSend = () => reject(new TypeError("Failed to fetch"));
+  });
+  mockSavedChat([
+    ["POST messages/send", sending],
+    ["DELETE chats/1", new Response(null, { status: 204 })],
+    ["POST chats", Response.json({ ...savedChat, id: 2, title: "New chat" })],
+    ["GET context/2/last-upload", Response.json({ last_upload_at: null })],
+    ["POST context/2", Response.json({})],
+  ]);
+  renderPanel();
+  await openSavedChat();
+  sendMessage("Pending message");
+
+  fireEvent.click(screen.getByTitle("Open History Button"));
+  const chatRow = within(
+    screen.getByRole("button", { name: "Chat History Item" }),
+  );
+  fireEvent.click(chatRow.getByTestId("DeleteOutlinedIcon"));
+  await act(async () => {
+    fireEvent.click(chatRow.getByTestId("CheckOutlinedIcon"));
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByTitle("Upload Context"));
+  });
+  await act(async () => failSend());
+
+  expect(screen.queryByText("Question 7")).toBeNull();
+  expect(composer().value).toBe("");
+});
+
+test("a reload that finishes after New Chat leaves the new draft alone", async () => {
+  let finishReload = () => {};
+  const reloading = new Promise<void>((resolve) => {
+    finishReload = resolve;
+  });
+  const savedTurn = {
+    ...turn,
+    id: 8,
+    question: { ...turn.question, id: 8, content: "continue" },
+  };
+  let sent = false;
+  vi.mocked(apiCall).mockImplementation(async ({ method, path }) => {
+    if (path === "messages/send") {
+      sent = true;
+      throw new TypeError("Failed to fetch");
+    }
+    if (method === "GET" && path.startsWith("chats/1?")) {
+      if (!sent) return Response.json({ items: [turn] });
+      await reloading;
+      return Response.json({ items: [savedTurn, turn] });
+    }
+    return Response.json({ last_upload_at: null, items: [savedChat] });
+  });
+  renderPanel();
+  await openSavedChat();
+  sendMessage("continue");
+  await screen.findByText(/^Failed to send/);
+
+  await startNewChat();
+  fireEvent.change(composer(), { target: { value: "" } });
+  fireEvent.change(composer(), { target: { value: "continue" } });
+  await act(async () => {
+    finishReload();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+
+  expect(composer().value).toBe("continue");
 });

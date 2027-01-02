@@ -13,6 +13,12 @@ import ErrorBanner from "../../ErrorBanner";
 import RejectedEdit from "./RejectedEdit";
 import { readStreamLines } from "./readStreamLines";
 
+// The view before an edit, retry or send. qaPairId is the edited or retried turn.
+interface Snapshot {
+  messages: QAPairEntity[];
+  qaPairId?: number;
+}
+
 interface ChatViewProps {
   activeChatId: number | null;
   onCreateChat: (chat: ChatEntity) => void;
@@ -45,11 +51,8 @@ export default function ChatView({
   const [hasMoreOlder, setHasMoreOlder] = useState<boolean>(true);
 
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  // Keyed by the turn id, since the stream confirms only that one
-  const [failedEdit, setFailedEdit] = useState<{
-    qaPairId: number;
-    text: string;
-  } | null>(null);
+  // Text by turn id, since the stream confirms only that one
+  const [failedEdits, setFailedEdits] = useState<Record<number, string>>({});
   // Edits of turns that no longer exist, so they have no edit box to go back to
   const [rejectedEdits, setRejectedEdits] = useState<
     { id: number; text: string }[]
@@ -69,7 +72,8 @@ export default function ChatView({
   // Bumped by every reload, so history requests started before it are ignored
   const fetchGenerationRef = useRef(0);
   // The reload in flight, which a send waits for so it cannot replace the new turn
-  const pendingReloadRef = useRef<Promise<boolean> | null>(null);
+  const pendingReloadRef = useRef<Promise<unknown> | null>(null);
+  const [isReloading, setIsReloading] = useState<boolean>(false);
   // Cancels a send that is still waiting for that reload, used by Stop
   const cancelWaitingSendRef = useRef<(() => void) | null>(null);
   // What the latest history load said, read by a send right after it waited
@@ -97,14 +101,14 @@ export default function ChatView({
     };
   }, []);
 
-  // A reload replaces the list in one step instead of emptying it first, so the
-  // loaded turns (and any question being edited) stay on screen meanwhile
+  // Each page replaces only the loaded turns it covers. keepOlder leaves the older
+  // ones, and any question being edited in them, on screen until their page lands.
   const fetchMessages = useCallback(
     async (
       chatId: number,
       beforeId: number | null,
-      replace = false,
       limit = QA_PAIR_LIMIT,
+      keepOlder = false,
     ): Promise<QAPairEntity[] | null> => {
       const generation = fetchGenerationRef.current;
       const isCurrent = () =>
@@ -145,23 +149,18 @@ export default function ChatView({
           setIsRemoteAnswering(isRemoteAnsweringRef.current);
         }
 
-        if (replace) {
-          setHasMoreOlder(newMessages.length === limit);
-          setMessages(newMessages);
-          return newMessages;
-        }
-
-        if (newMessages.length < limit) {
-          setHasMoreOlder(false);
-        }
-
-        setMessages((old) => {
-          const loadedIds = new Set(old.map((m) => m.id));
-          return [
-            ...newMessages.filter((m: QAPairEntity) => !loadedIds.has(m.id)),
-            ...old,
-          ];
-        });
+        const isLastPage = newMessages.length < limit;
+        setHasMoreOlder(!isLastPage);
+        setMessages((old) => [
+          ...(keepOlder && !isLastPage
+            ? old.filter((m) => m.id > 0 && m.id < newMessages[0].id)
+            : []),
+          ...newMessages,
+          // A turn without a server id yet is the newest one
+          ...(beforeId === null
+            ? []
+            : old.filter((m) => m.id < 0 || m.id >= beforeId)),
+        ]);
         return newMessages;
       } catch (error) {
         if (isCurrent()) {
@@ -183,32 +182,47 @@ export default function ChatView({
     loadedPairCountRef.current = messages.length;
   }, [messages.length]);
 
-  // pairsToKeep keeps already loaded turns on screen
+  // pairsToKeep keeps already loaded turns on screen. Returns the newest page, or
+  // null if that one failed to load.
   const reloadMessages = useCallback(
     async (chatId: number, pairsToKeep = loadedPairCountRef.current) => {
-      if (activeChatIdRef.current !== chatId) return false;
+      if (activeChatIdRef.current !== chatId) return null;
       fetchGenerationRef.current += 1;
       const reload = (async () => {
         let limit = Math.min(
           MAX_QA_PAIR_LIMIT,
           Math.max(QA_PAIR_LIMIT, pairsToKeep),
         );
-        let page = await fetchMessages(chatId, null, true, limit);
+        const newestPage = await fetchMessages(
+          chatId,
+          null,
+          limit,
+          limit < pairsToKeep,
+        );
+        let page = newestPage;
         let loaded = page?.length ?? 0;
         // Older pages, e.g. for a failed edit far back. A short page is the last one.
         while (page?.length === limit && loaded < pairsToKeep) {
           limit = Math.min(MAX_QA_PAIR_LIMIT, pairsToKeep - loaded);
-          page = await fetchMessages(chatId, page[0].id, false, limit);
+          page = await fetchMessages(
+            chatId,
+            page[0].id,
+            limit,
+            loaded + limit < pairsToKeep,
+          );
           loaded += page?.length ?? 0;
         }
-        return page !== null;
+        return newestPage;
       })();
       pendingReloadRef.current = reload;
+      setIsReloading(true);
       try {
         return await reload;
       } finally {
-        if (pendingReloadRef.current === reload)
+        if (pendingReloadRef.current === reload) {
           pendingReloadRef.current = null;
+          setIsReloading(false);
+        }
       }
     },
     [fetchMessages],
@@ -220,8 +234,8 @@ export default function ChatView({
     // Wait until the server confirms the new turn
     if (!activeChatId || loading || unconfirmedQaIdRef.current !== null) return;
     const oldestId = messages[0]?.id ?? null;
-    if (oldestId !== null && oldestId < 0) {
-      // The turn never got its server id, so there is nothing to page from
+    if (oldestId === null || oldestId < 0) {
+      // No turn with a server id to page from
       reloadMessages(activeChatId);
       return;
     }
@@ -266,7 +280,7 @@ export default function ChatView({
     if (!activeChatId) {
       setMessages([]);
       setRejectedEdits([]);
-      setFailedEdit(null);
+      setFailedEdits({});
       setHasMoreOlder(true);
       isRemoteAnsweringRef.current = false;
       setIsRemoteAnswering(false);
@@ -284,6 +298,16 @@ export default function ChatView({
 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeChatId]);
+
+  // Sending a message and uploading the context can both need the first chat
+  const creatingChatRef = useRef<Promise<number> | null>(null);
+
+  const ensureChat = (title: string) => {
+    creatingChatRef.current ??= createChat(title).finally(() => {
+      creatingChatRef.current = null;
+    });
+    return creatingChatRef.current;
+  };
 
   const createChat = async (title: string) => {
     skipResetRef.current = true; // Alziamo la bandierina protettiva
@@ -332,11 +356,56 @@ export default function ChatView({
       "The answer ended with an error and may not have been saved.";
     setErrorMessage(answerFailed);
     // An answer this view streams is reloaded once its stream ends
-    if (isRemoteAnsweringRef.current && !(await reloadMessages(chatId))) {
-      // The failed reload replaced the message with its own
+    if (isRemoteAnsweringRef.current) {
+      await reloadMessages(chatId);
+      // A failed reload replaces the message with its own
       setErrorMessage(answerFailed);
     }
   };
+
+  const stopTurn = async (chatId: number, qaPairId: number) => {
+    try {
+      const stopped = await requestStop(chatId, qaPairId);
+      // A new answer may have started while the stop was pending
+      if (isRemoteAnsweringRef.current) {
+        const reloaded = await reloadMessages(chatId);
+        if (reloaded && !stopped && isRemoteAnsweringRef.current) {
+          setErrorMessage(
+            "A new answer is running. Press Stop again to stop it.",
+          );
+        }
+      }
+    } catch (error) {
+      await onStopFailed(chatId, error);
+    }
+  };
+
+  // The turn of a request whose response was lost, if the server saved it
+  const findSavedTurn = (
+    newestPage: QAPairEntity[] | null,
+    prompt: string,
+    { messages: before, qaPairId }: Snapshot,
+  ) => {
+    const newest = newestPage?.at(-1);
+    if (
+      newest?.question.content !== prompt ||
+      before.some((m) => m.id === newest.id)
+    )
+      return undefined;
+    // An edit or retry also removes its turn and the ones after it. If they are
+    // still there, another tab sent the same question
+    const removedTurns =
+      qaPairId === undefined ||
+      newestPage!.every((m) => m === newest || m.id < qaPairId);
+    return removedTurns ? newest : undefined;
+  };
+
+  const dropFailedEdits = (isDropped: (qaPairId: number) => boolean) =>
+    setFailedEdits((prev) =>
+      Object.fromEntries(
+        Object.entries(prev).filter(([id]) => !isDropped(Number(id))),
+      ),
+    );
 
   // Keeps a newer draft
   const restoreDraft = (prompt: string) =>
@@ -344,7 +413,7 @@ export default function ChatView({
 
   const onSendMessage = async (
     prompt: string,
-    rollbackSnapshot?: { messages: QAPairEntity[] },
+    rollbackSnapshot?: Snapshot,
     request?: { method: "POST" | "PUT"; path: string; payload?: object },
     editedQaPairId?: number,
   ) => {
@@ -352,8 +421,11 @@ export default function ChatView({
 
     // Keep the draft on edit and retry
     if (!request) setInputValue("");
-    // Edit and retry remove turns, so a reopened edit box would be out of date
-    if (request) setFailedEdit(null);
+    // Edit and retry remove their turn and the ones after it
+    const firstRemovedId = rollbackSnapshot?.qaPairId;
+    if (firstRemovedId !== undefined) {
+      dropFailedEdits((id) => id >= firstRemovedId);
+    }
     setIsBotAnswering(true);
     setErrorMessage(null);
     stopRequestedRef.current = false;
@@ -372,7 +444,7 @@ export default function ChatView({
 
     // React may run state updaters later than the call, so the snapshot is filled
     // by one and restored by another, which runs after it
-    const snapshot = rollbackSnapshot ?? { messages: [] };
+    const snapshot: Snapshot = rollbackSnapshot ?? { messages: [] };
 
     try {
       // A history reload replaces the whole list, so it has to land before the new
@@ -413,7 +485,7 @@ export default function ChatView({
       }
 
       let newChatId;
-      if (!activeChatId) newChatId = await createChat(prompt);
+      if (!activeChatId) newChatId = await ensureChat(prompt);
 
       chatId = newChatId || activeChatId;
       streamChatIdRef.current = chatId;
@@ -581,9 +653,22 @@ export default function ChatView({
         return;
       }
 
-      // Deleting the active chat keeps this view mounted. A late edit or
-      // retry failure must not restore the deleted chat's snapshot or text.
-      if (request && chatId !== activeChatIdRef.current) return;
+      // Deleting the active chat keeps this view mounted. A late failure must not
+      // restore the deleted chat's turns or text. A chat this send has just
+      // created may not be active yet.
+      const openChatId = activeChatIdRef.current;
+      if (openChatId !== chatId && (activeChatId || openChatId)) return;
+
+      // Stop was pressed before the stream could tell which turn to stop
+      const stopSavedTurn = async (savedTurn: QAPairEntity | undefined) => {
+        if (
+          savedTurn &&
+          stopRequestedRef.current &&
+          streamQaPairIdRef.current === null &&
+          isRemoteAnsweringRef.current
+        )
+          await stopTurn(chatId!, savedTurn.id);
+      };
 
       console.error("Error during message streaming:", error);
 
@@ -599,7 +684,8 @@ export default function ChatView({
         setErrorMessage(
           "Lost the connection to the answer. Reloading the chat.",
         );
-        await reloadMessages(chatId);
+        const newestPage = await reloadMessages(chatId);
+        await stopSavedTurn(findSavedTurn(newestPage, prompt, snapshot));
       } else if (
         error instanceof ApiError &&
         error.status === 404 &&
@@ -616,20 +702,42 @@ export default function ChatView({
         setErrorMessage(
           "This message was changed or removed elsewhere. Reloading the chat.",
         );
-        await reloadMessages(chatId);
-      } else if (request && chatId) {
-        // The request may still have reached the server, so the restored turns are
-        // checked against it. An edit's text goes back into its own edit box.
-        setMessages(() => snapshot.messages);
-        if (editedQaPairId !== undefined) {
-          setFailedEdit({ qaPairId: editedQaPairId, text: prompt });
-        }
-        setErrorMessage("Failed to send the message. Please try again.");
         await reloadMessages(chatId, snapshot.messages.length);
       } else {
+        const sendFailed = "Failed to send the message. Please try again.";
         setMessages(() => snapshot.messages);
-        restoreDraft(prompt);
-        setErrorMessage("Failed to send the message. Please try again.");
+        // An edit's text goes back into its own edit box, and a retry has no new text
+        if (editedQaPairId !== undefined) {
+          setFailedEdits((prev) => ({ ...prev, [editedQaPairId]: prompt }));
+        } else if (!request) {
+          restoreDraft(prompt);
+        }
+        setErrorMessage(sendFailed);
+        if (!chatId) return;
+
+        // The server may have saved the turn before the connection dropped
+        const newestPage = await reloadMessages(
+          chatId,
+          snapshot.messages.length + 1,
+        );
+        // The draft belongs to another chat by now
+        if (!isMountedRef.current) return;
+
+        const savedTurn = findSavedTurn(newestPage, prompt, snapshot);
+        if (!savedTurn) {
+          // A failed reload replaces the message with its own
+          setErrorMessage(sendFailed);
+          return;
+        }
+        if (editedQaPairId !== undefined) {
+          dropFailedEdits((id) => id === editedQaPairId);
+        } else if (!request) {
+          setInputValue((current) => (current === prompt ? "" : current));
+        }
+        setErrorMessage(
+          "Lost the connection to the answer. Reloading the chat.",
+        );
+        await stopSavedTurn(savedTurn);
       }
     } finally {
       unconfirmedQaIdRef.current = null;
@@ -655,25 +763,18 @@ export default function ChatView({
     if (!chatId) return;
 
     // The answer this view streams, or else the running one, which is the newest turn
-    const qaPairId = streamChatIdRef.current
+    let qaPairId = streamChatIdRef.current
       ? streamQaPairIdRef.current
       : (messages[messages.length - 1]?.id ?? null);
+    if (qaPairId === null && !streamChatIdRef.current) {
+      // Another tab started the first answer while the empty history was loading
+      const newestPage = await reloadMessages(chatId);
+      if (!isRemoteAnsweringRef.current) return;
+      qaPairId = newestPage?.at(-1)?.id ?? null;
+    }
     if (qaPairId === null) return;
 
-    try {
-      const stopped = await requestStop(chatId, qaPairId);
-      // A new answer may have started while the stop was pending
-      if (isRemoteAnsweringRef.current) {
-        const reloaded = await reloadMessages(chatId);
-        if (reloaded && !stopped && isRemoteAnsweringRef.current) {
-          setErrorMessage(
-            "A new answer is running. Press Stop again to stop it.",
-          );
-        }
-      }
-    } catch (error) {
-      await onStopFailed(chatId, error);
-    }
+    await stopTurn(chatId, qaPairId);
   };
 
   const onEditMessage = async (question: QuestionEntity, newText: string) => {
@@ -686,7 +787,7 @@ export default function ChatView({
     fetchGenerationRef.current += 1;
     setLoading(false);
 
-    const snapshot = { messages: [] as QAPairEntity[] };
+    const snapshot: Snapshot = { messages: [], qaPairId };
 
     setMessages((prev) => {
       snapshot.messages = [...prev];
@@ -717,7 +818,7 @@ export default function ChatView({
     fetchGenerationRef.current += 1;
     setLoading(false);
 
-    const snapshot = { messages: [] as QAPairEntity[] };
+    const snapshot: Snapshot = { messages: [], qaPairId };
 
     setMessages((prev) => {
       snapshot.messages = [...prev];
@@ -740,7 +841,7 @@ export default function ChatView({
         const rootElement = document.getElementById("jenkins-ai-chatbot-root");
         const currentPageName =
           rootElement?.getAttribute("data-current-screen") || "";
-        newChatId = await createChat("Debugging in " + currentPageName);
+        newChatId = await ensureChat("Debugging in " + currentPageName);
       }
 
       const chatId = newChatId || activeChatId;
@@ -763,6 +864,13 @@ export default function ChatView({
     setErrorMessage(null);
   };
 
+  // Failed edits whose turn the reload did not bring back, so they have no edit box
+  const lostEdits = isReloading
+    ? []
+    : Object.entries(failedEdits).filter(
+        ([id]) => !messages.some((m) => m.id === Number(id)),
+      );
+
   const isBotReasoning =
     isRemoteAnswering ||
     (isBotAnswering &&
@@ -779,17 +887,24 @@ export default function ChatView({
           key={activeChatId}
           messages={messages}
           isBotReasoning={isBotReasoning}
-          isAnswering={isAnswering}
+          actionsDisabled={isAnswering || isReloading}
           onEditMessage={onEditMessage}
           onRetryMessage={onRetryMessage}
-          failedEdit={failedEdit}
+          failedEdits={failedEdits}
           isLoadingOlder={loading}
           hasMoreOlder={hasMoreOlder}
           onLoadOlder={onLoadOlder}
         />
       )}
-      {rejectedEdits.length > 0 && (
+      {rejectedEdits.length + lostEdits.length > 0 && (
         <Box sx={{ flexShrink: 0, maxHeight: "40%", overflowY: "auto" }}>
+          {lostEdits.map(([id, text]) => (
+            <RejectedEdit
+              key={`turn-${id}`}
+              text={text}
+              onDismiss={() => dropFailedEdits((other) => other === Number(id))}
+            />
+          ))}
           {rejectedEdits.map(({ id, text }) => (
             <RejectedEdit
               key={id}

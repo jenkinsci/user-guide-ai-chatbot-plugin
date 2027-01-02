@@ -18,20 +18,20 @@ const formatGroupDate = (dateString: string | Date) => {
 export default function ChatContent({
   messages,
   isBotReasoning,
-  isAnswering,
+  actionsDisabled,
   onEditMessage,
   onRetryMessage,
-  failedEdit = null,
+  failedEdits,
   onLoadOlder,
   isLoadingOlder = false,
   hasMoreOlder = false,
 }: {
   messages: QAPairEntity[];
   isBotReasoning: boolean;
-  isAnswering: boolean;
+  actionsDisabled: boolean;
   onEditMessage: (m: QuestionEntity, newText: string) => void;
   onRetryMessage: (m: QuestionEntity) => void;
-  failedEdit?: { qaPairId: number; text: string } | null;
+  failedEdits: Record<number, string>;
   onLoadOlder: () => void;
   isLoadingOlder?: boolean;
   hasMoreOlder?: boolean;
@@ -108,16 +108,19 @@ export default function ChatContent({
     }
   }, [messages, isLoadingOlder]);
 
+  // Loading older turns leaves the newest one as it is, so it does not scroll
+  const newestMessage = messages[messages.length - 1];
+
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
-    if (messages.length === 0) {
+    if (!newestMessage) {
       wasEmptyRef.current = true;
       return;
     }
 
-    if (wasEmptyRef.current && messages.length > 0) {
+    if (wasEmptyRef.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: "auto" });
       wasEmptyRef.current = false;
       return;
@@ -130,7 +133,7 @@ export default function ChatContent({
     if (isBotReasoning || isNearBottom) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages, isBotReasoning]);
+  }, [newestMessage, isBotReasoning]);
 
   useEffect(() => {
     return () => {
@@ -193,16 +196,14 @@ export default function ChatContent({
                 <Message
                   // A failed edit opens a new box, so its text is not lost to old state
                   key={
-                    failedEdit?.qaPairId === m.id
+                    m.id in failedEdits
                       ? `question-${m.id}-failed-edit`
                       : `question-${m.id}`
                   }
                   message={m.question}
                   onEditConfirm={onEditConfirm}
-                  failedEditText={
-                    failedEdit?.qaPairId === m.id ? failedEdit.text : undefined
-                  }
-                  actionsDisabled={isAnswering}
+                  failedEditText={failedEdits[m.id]}
+                  actionsDisabled={actionsDisabled}
                 />
               )}
               {m.answer && m.answer.content.length > 0 && (
@@ -210,7 +211,7 @@ export default function ChatContent({
                   key={`answer-${m.answer.id}`}
                   message={m.answer}
                   onRetry={() => onRetry(m.question!)}
-                  actionsDisabled={isAnswering}
+                  actionsDisabled={actionsDisabled}
                 />
               )}
             </Box>
