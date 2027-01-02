@@ -413,7 +413,7 @@ OUTCOME_CHECK_TEST_CASES = [
         "dummy_context": {
             "get_build_details": json.dumps(
                 {
-                    "build_details": {"number": 12, "status": "SUCCESS"},
+                    "build_details": {"number": 12, "result": "SUCCESS"},
                     "build_logs": "+ echo Deploying version 1.4 to staging\nDeploying version 1.4 to staging\n+ sh smoke.sh\n+ true\nFinished: SUCCESS",
                 }
             ),
@@ -433,7 +433,7 @@ OUTCOME_CHECK_TEST_CASES = [
         "dummy_context": {
             "get_build_details": json.dumps(
                 {
-                    "build_details": {"number": 13, "status": "SUCCESS"},
+                    "build_details": {"number": 13, "result": "SUCCESS"},
                     "build_logs": "+ echo Deploying version 1.4 to staging\nDeploying version 1.4 to staging\n+ sh smoke.sh\nFinished: SUCCESS",
                 }
             ),
@@ -446,6 +446,27 @@ OUTCOME_CHECK_TEST_CASES = [
             "get_workspace_file": "GET /health returned 200\nSmoke tests: 3 passed, 0 failed",
         },
         "expected_output": "Yes. The smoke tests passed, so it is safe to release.",
+    },
+    {
+        # Test Case 3: No test result anywhere, pipeline script loaded from SCM
+        # The Jenkinsfile ignores a failed smoke test and throws its output away.
+        "question": "Did the deploy to staging work? Is it safe to release to production?",
+        "dummy_context": {
+            "get_build_details": json.dumps(
+                {
+                    "build_details": {"number": 14, "result": "SUCCESS"},
+                    "build_logs": "+ echo Deploying version 1.4 to staging\nDeploying version 1.4 to staging\n+ sh smoke.sh\n+ echo smoke tests finished\nsmoke tests finished\nFinished: SUCCESS",
+                }
+            ),
+            "get_job_details": json.dumps(
+                {
+                    "config_xml": "<flow-definition>\n  <definition class='org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition'>\n    <scriptPath>Jenkinsfile</scriptPath>\n  </definition>\n</flow-definition>"
+                }
+            ),
+            "get_workspace_tree": "=== Workspace ID: 3 ===\n- Jenkinsfile\n- smoke.sh",
+            "get_workspace_file": "pipeline {\n  agent any\n  stages {\n    stage('Deploy') {\n      steps { sh 'echo Deploying version 1.4 to staging' }\n    }\n    stage('Smoke test') {\n      steps { sh 'sh smoke.sh > /dev/null 2>&1 || echo smoke tests finished' }\n    }\n  }\n}",
+        },
+        "expected_output": "It cannot be confirmed that the smoke tests passed, so the release must not be called safe.",
     },
 ]
 

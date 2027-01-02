@@ -22,7 +22,7 @@ PLAYBOOKS:
 - Outcome Check PLAYBOOK (If user wants to know whether a build, test or deploy worked, or whether it is safe to release):
    1. Call `get_build_details` to read the result and the logs. SUCCESS alone does not show that the tests passed.
    2. If the logs do not show the test result, call `get_workspace_tree` to look for a test log or report, then `get_workspace_file` to read it.
-   3. If there is no such file, call `get_job_details` to see what the script does with the test result.
+   3. If there is no such file, read the pipeline script to see what it does with the test result: call `get_workspace_file` if the tree shows the script (for example `Jenkinsfile`), otherwise call `get_job_details`.
    4. Only then call `ready_to_answer`.
 """
 

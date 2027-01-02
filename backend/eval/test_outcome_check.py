@@ -20,8 +20,9 @@ async def test_outcome_check(mock_get_tool_list, test_case: dict, request):
     user_prompt = test_case["question"]
     print(f"\n[Testing Prompt]: {user_prompt}")
 
-    actual_output, _ = await execute_test_agent(user_prompt)
+    actual_output, retrieval_context = await execute_test_agent(user_prompt)
     print(f"[Agent Output]: {actual_output}")
+    print(f"[Retrieval Context]: {retrieval_context}")
 
     test_case_obj = LLMTestCase(
         input=user_prompt,
