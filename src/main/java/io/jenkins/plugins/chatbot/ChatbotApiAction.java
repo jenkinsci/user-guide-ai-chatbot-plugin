@@ -13,6 +13,7 @@ import hudson.model.AbstractBuild;
 import hudson.model.AbstractProject;
 import hudson.model.Cause;
 import hudson.model.CauseAction;
+import hudson.model.FileParameterValue;
 import hudson.model.Item;
 import hudson.model.Job;
 import hudson.model.Node;
@@ -22,10 +23,12 @@ import hudson.model.ParametersAction;
 import hudson.model.PasswordParameterValue;
 import hudson.model.RootAction;
 import hudson.model.Run;
+import hudson.model.RunParameterValue;
 import hudson.scm.ChangeLogSet;
 import hudson.scm.ChangeLogSet.Entry;
 import hudson.security.ACL;
 import hudson.tasks.test.AbstractTestResultAction;
+import hudson.util.Secret;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -33,6 +36,7 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import jenkins.model.Jenkins;
 import jenkins.scm.RunWithSCM;
@@ -315,7 +319,7 @@ public class ChatbotApiAction implements RootAction {
     /**
      * Level 3: Appends specific execution logs, metrics, and metadata.
      */
-    private void addBuildContext(JSONObject rootNode, Run<?, ?> run) throws Exception {
+    void addBuildContext(JSONObject rootNode, Run<?, ?> run) throws Exception {
         JSONObject buildDetails = new JSONObject();
         buildDetails.put("number", run.getNumber());
 
@@ -340,12 +344,8 @@ public class ChatbotApiAction implements RootAction {
         if (paramsAction != null) {
             JSONObject params = new JSONObject();
             for (ParameterValue p : paramsAction.getParameters()) {
-                // parameter values can be strings, booleans, etc.
-                if (p instanceof PasswordParameterValue) {
-                    params.put(p.getName(), "****");
-                } else {
-                    // parameter values can be strings, booleans, etc.
-                    params.put(p.getName(), p.getValue());
+                if (p != null && p.getName() != null) {
+                    params.put(p.getName(), serializeParameterValue(p));
                 }
             }
             buildDetails.put("parameters", params);
@@ -419,10 +419,39 @@ public class ChatbotApiAction implements RootAction {
         // System.out.println(buildDetails);
     }
 
+    static Object serializeParameterValue(ParameterValue p) {
+        if (p == null || p instanceof PasswordParameterValue || p.isSensitive()) {
+            return "****";
+        }
+        if (p instanceof RunParameterValue rp) {
+            return Objects.toString(rp.getRunId(), "");
+        }
+        if (p instanceof FileParameterValue fp) {
+            String name = fp.getOriginalFileName();
+            return (name != null && !name.isEmpty()) ? name : Objects.toString(fp.getLocation(), "");
+        }
+        Object val = p.getValue();
+        if (val instanceof Secret) {
+            return "****";
+        }
+        if ((val instanceof Double d && !Double.isFinite(d)) || (val instanceof Float f && !Float.isFinite(f))) {
+            return val.toString();
+        }
+        if (val instanceof String
+                || val instanceof Boolean
+                || (val instanceof Number
+                        && ("java.lang".equals(val.getClass().getPackageName())
+                                || "java.math".equals(val.getClass().getPackageName())))) {
+            return val;
+        }
+        String desc = p.getShortDescription();
+        return val == null ? "" : limitStringSize(desc != null ? desc : String.valueOf(val), 500, false);
+    }
+
     /**
      * Helper utility to safely truncate long strings to preserve network efficiency.
      */
-    private String limitStringSize(String rawValue, int maxLength, boolean fromBottom) {
+    private static String limitStringSize(String rawValue, int maxLength, boolean fromBottom) {
 
         if (rawValue == null) {
             return "";
