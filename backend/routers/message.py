@@ -111,6 +111,7 @@ async def send_message_stream(
 
     async def sse_generator():
         accumulated_answer = ""
+        sources: list[dict] = []
 
         try:
             # Send an initial event to let the frontend know the IDs
@@ -119,7 +120,11 @@ async def send_message_stream(
 
             # Stream chunks from the AI model
             async for chunk in execute_agent(
-                payload.content, payload.chat_id, db_session, agent_checkpointer
+                payload.content,
+                payload.chat_id,
+                db_session,
+                agent_checkpointer,
+                sources.extend,
             ):
                 accumulated_answer += chunk
 
@@ -128,10 +133,16 @@ async def send_message_stream(
 
             # Once generation is fully complete, save the answer to the database
             new_answer = models.AnswerEntity(
-                qa_pair_id=new_qa_pair.id, content=accumulated_answer
+                qa_pair_id=new_qa_pair.id,
+                content=accumulated_answer,
+                sources=sources or None,
             )
             db_session.add(new_answer)
             await db_session.commit()
+
+            if sources:
+                sources_data = {"event": "sources", "sources": sources}
+                yield f"data: {json.dumps(sources_data)}\n\n"
 
             # Send a final termination event to close the frontend connection cleanly
             final_metadata = {"event": "done"}

@@ -10,11 +10,13 @@ import tiktoken
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import StateGraph, START, END, MessagesState
 from langgraph.prebuilt import ToolNode
+from langgraph.types import StreamWriter
 from typing import Literal
 from .tools.tools import get_tool_list
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from manage_env import get_env
 from pydantic import BaseModel, Field
+from .utils import get_answer_sources
 from .prompts import ROUTER_SYSTEM_PROMPT, FINAL_LLM_SYSTEM_PROMPT
 from llm_client import get_llm_client
 from langchain_core.tools import tool, BaseTool
@@ -265,12 +267,16 @@ class Agent:
         return "generate_final_response"
 
     async def generate_final_response_node(
-        self, state: MessagesState, config: RunnableConfig
+        self,
+        state: MessagesState,
+        config: RunnableConfig,
+        writer: StreamWriter = lambda _: None,
     ) -> dict:
         """
         The Final LLM takes the conversation history and generates the final response.
         We intercept the Router's last message, extract its decision, remove it from
         the message history, and inject the instruction dynamically into the System Prompt.
+        Streams the pages the answer was written from as {"sources": [...]}.
         """
         messages = state["messages"]
         last_message = messages[-1]
@@ -286,6 +292,7 @@ class Agent:
         )
 
         dynamic_instruction = ""
+        sources = []
 
         if "[MISSING_CONTEXT]" in last_content:
             dynamic_instruction = (
@@ -307,12 +314,17 @@ class Agent:
                 "The router found useful information to answer the user's question."
                 "You have to use the data to provide the user with a helpful answer."
             )
+            sources = get_answer_sources(trimmed_history)
 
         final_system_prompt_content = FINAL_LLM_SYSTEM_PROMPT + dynamic_instruction
         system_prompt = SystemMessage(content=final_system_prompt_content)
         generation_input = [system_prompt] + trimmed_history
 
         final_response = await self.final_llm.ainvoke(generation_input, config=config)
+
+        # Sent after the answer, so a failed answer never has sources
+        if sources:
+            writer({"sources": sources})
 
         return {"messages": [final_response]}
 

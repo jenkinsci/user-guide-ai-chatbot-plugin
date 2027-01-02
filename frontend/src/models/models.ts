@@ -20,6 +20,13 @@ export class ChatEntity {
   }
 }
 
+// A page the answer was written from
+export interface AnswerSource {
+  title: string;
+  url: string;
+  kind?: string;
+}
+
 export class QAPairEntity {
   id: number;
   chatId: number;
@@ -40,6 +47,7 @@ export class QAPairEntity {
       id: number;
       content: string;
       created_at: string;
+      sources?: AnswerSource[] | null;
     };
   }) {
     this.id = data.id;
@@ -63,4 +71,17 @@ class MessageEntity {
 }
 
 export class QuestionEntity extends MessageEntity {}
-export class AnswerEntity extends MessageEntity {}
+
+export class AnswerEntity extends MessageEntity {
+  sources: AnswerSource[];
+
+  constructor(data: {
+    id: number;
+    content: string;
+    created_at: string;
+    sources?: AnswerSource[] | null;
+  }) {
+    super(data);
+    this.sources = Array.isArray(data.sources) ? data.sources : [];
+  }
+}
