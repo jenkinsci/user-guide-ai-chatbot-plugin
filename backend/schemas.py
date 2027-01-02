@@ -188,9 +188,16 @@ class QuestionResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+class AnswerSource(BaseModel):
+    title: str
+    url: str
+    kind: str | None = None
+
+
 class AnswerResponse(BaseModel):
     id: int
     content: str
+    sources: List[AnswerSource] | None = None
     created_at: datetime
     model_config = ConfigDict(from_attributes=True)
 

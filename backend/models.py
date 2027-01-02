@@ -162,6 +162,8 @@ class AnswerEntity(Base):
         nullable=False,
     )
     content = Column(Text, nullable=False)
+    # Title and link of the pages the answer was written from
+    sources = Column(JSON(none_as_null=True), nullable=True)
 
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)

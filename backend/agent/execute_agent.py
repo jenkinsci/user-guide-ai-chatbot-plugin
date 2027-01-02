@@ -5,7 +5,7 @@ from langchain_core.messages import (
 from langgraph.types import StreamMode
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import MessagesState
-from typing import AsyncIterator, Sequence
+from typing import AsyncIterator, Callable, Sequence
 from sqlalchemy.ext.asyncio import AsyncSession
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from manage_env import get_env
@@ -17,12 +17,16 @@ LANGFUSE_TRACING = get_env("LANGFUSE_TRACING").lower() == "true"
 LANGSMITH_TRACING = get_env("LANGSMITH_TRACING").lower() == "true"
 LANGGRAPH_RECURSION_LIMIT = int(get_env("LANGGRAPH_RECURSION_LIMIT") or 10)
 
+# Called with the title and link of the pages an answer was written from
+OnSources = Callable[[list[dict[str, str]]], None]
+
 
 async def execute_agent_prod(
     prompt: str,
     chat_id: int,
     db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
+    on_sources: OnSources = lambda _: None,
 ):
     """
     Executes the agent and yields the final response chunk by chunk.
@@ -64,7 +68,7 @@ async def execute_agent_prod(
 
     try:
         async for stream_mode, payload in app.astream(
-            input_message, config=execution_config, stream_mode=["messages"]
+            input_message, config=execution_config, stream_mode=["messages", "custom"]
         ):
             if stream_mode == "messages":
                 msg, metadata = payload
@@ -79,6 +83,13 @@ async def execute_agent_prod(
                             if msg.content:
                                 yield msg.content
 
+            elif (
+                stream_mode == "custom"
+                and isinstance(payload, dict)
+                and "sources" in payload
+            ):
+                on_sources(payload["sources"])  # type: ignore
+
     except Exception as e:
         print(f"\n[CRITICAL ERROR] Execution interrupted: {str(e)}")
         yield "**System Error:** The AI encountered an unexpected issue. Please try again."
@@ -89,6 +100,7 @@ async def execute_agent_debug(
     chat_id: int,
     db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
+    on_sources: OnSources = lambda _: None,
 ):
     """
     Executes the agent and yields the final response chunk by chunk.
@@ -135,7 +147,7 @@ async def execute_agent_debug(
 
     current_print_context = None
 
-    stream_node: Sequence[StreamMode] = ["messages", "updates"]
+    stream_node: Sequence[StreamMode] = ["messages", "updates", "custom"]
 
     try:
         async for stream_mode, payload in app.astream(
@@ -174,6 +186,13 @@ async def execute_agent_debug(
                         ):
                             if msg.content:
                                 yield msg.content
+
+            elif (
+                stream_mode == "custom"
+                and isinstance(payload, dict)
+                and "sources" in payload
+            ):
+                on_sources(payload["sources"])  # type: ignore
 
             # --- UPDATES (State transitions between nodes for Debugging) ---
             elif stream_mode == "updates":
@@ -230,14 +249,19 @@ async def execute_agent(
     chat_id: int,
     db_session: AsyncSession,
     checkpointer: AsyncPostgresSaver,
+    on_sources: OnSources = lambda _: None,
 ) -> AsyncIterator[str]:
 
     if E2E_TEST:
         generator = execute_agent_mock(prompt)
     elif DEBUG_MODE:
-        generator = execute_agent_debug(prompt, chat_id, db_session, checkpointer)
+        generator = execute_agent_debug(
+            prompt, chat_id, db_session, checkpointer, on_sources
+        )
     else:
-        generator = execute_agent_prod(prompt, chat_id, db_session, checkpointer)
+        generator = execute_agent_prod(
+            prompt, chat_id, db_session, checkpointer, on_sources
+        )
 
     async for chunk in generator:
         yield chunk

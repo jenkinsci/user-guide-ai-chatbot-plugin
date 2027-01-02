@@ -4,6 +4,7 @@ from manage_env import verify_env_variables, get_env_as_list, get_env
 from contextlib import asynccontextmanager
 from database import db_engine, Base
 from fastapi import FastAPI
+from sqlalchemy import inspect, text
 from psycopg_pool import AsyncConnectionPool
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
@@ -22,6 +23,15 @@ async def app_lifespan(app: FastAPI):
 
     async with db_engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+
+        # create_all does not add columns to tables that already exist
+        answer_columns = await connection.run_sync(
+            lambda sync: {c["name"] for c in inspect(sync).get_columns("answers")}
+        )
+        if "sources" not in answer_columns:
+            await connection.execute(
+                text("ALTER TABLE answers ADD COLUMN IF NOT EXISTS sources JSON")
+            )
 
     print("[+] Database tables are ready!")
 

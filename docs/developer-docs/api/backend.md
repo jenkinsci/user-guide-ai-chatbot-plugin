@@ -138,6 +138,8 @@ Deletes a chat session
 ### `POST /messages/send`
 Sends a message to the chatbot. Returns a Server-Sent Events (SSE) stream for typing simulation.
 
+The `sources` event lists the pages the search found for the answer. It is left out when the answer was not written from any page.
+
 **Request body:**
 ```json
 {
@@ -152,6 +154,7 @@ Event Stream (text/event-stream)
 data: {"event": "started", "qa_pair_id": "int"}
 data: {"event": "chunk", "content": "str"}
 ...
+data: {"event": "sources", "sources": [{"title": "str", "url": "str", "kind": "str"}]}
 data: {"event": "done"}
 ```
 
@@ -171,6 +174,7 @@ Event Stream (text/event-stream)
 data: {"event": "started", "qa_pair_id": "int"}
 data: {"event": "chunk", "content": "str"}
 ...
+data: {"event": "sources", "sources": [{"title": "str", "url": "str", "kind": "str"}]}
 data: {"event": "done"}
 ```
 
@@ -192,6 +196,7 @@ Event Stream (text/event-stream)
 data: {"event": "started", "qa_pair_id": "int"}
 data: {"event": "chunk", "content": "str"}
 ...
+data: {"event": "sources", "sources": [{"title": "str", "url": "str", "kind": "str"}]}
 data: {"event": "done"}
 ```
 

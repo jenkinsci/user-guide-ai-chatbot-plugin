@@ -12,6 +12,8 @@ from vectordb.qdrant import get_with_metadata
 import aiohttp
 from typing import Optional, Dict, Any, Union, Literal
 from ..utils import (
+    CODE_BLOCK_PLACEHOLDER_PATTERN,
+    get_document_source,
     qdrant_record_to_langchain_doc,
     remove_chunk_context,
     remove_chunk_overlap,
@@ -23,7 +25,6 @@ from routers.auth import create_access_token
 import asyncio
 
 ENABLE_RERANKING = get_env("ENABLE_RERANKING").lower() == "true"
-CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[CODE_BLOCK_(\d+)\]\]"
 
 
 async def get_build_logs(
@@ -315,8 +316,9 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
     Avoids redundant database queries by using the pre-fetched context.
     """
 
-    @tool
-    async def fetch_from_vectordb(query: str) -> str:
+    # The model only gets the text. The pages it is from stay in ToolMessage.artifact.
+    @tool(response_format="content_and_artifact")
+    async def fetch_from_vectordb(query: str) -> tuple[str, list[dict]]:
         """
         Query the vector database for official documentation and community Q&A.
         Use this tool ONLY for Jenkins concepts.
@@ -353,6 +355,7 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
 
         output = "These documents might be useful to answer user question:\n"
         cb_useful = None
+        pages: list[dict] = []
 
         for i, v in enumerate(ordered_documents[:3]):
             # Apply extended retrieval
@@ -384,7 +387,11 @@ def get_tool_list(chat_id: int, context: dict, user_query: str) -> list[BaseTool
 
             output += f"DOCUMENT {i}:\n{final_text}\n"
 
-        return output
+            page = get_document_source(v)
+            if page:
+                pages.append(page)
+
+        return output, pages
 
     fetch_from_vectordb.metadata = {"read_only": True}
 

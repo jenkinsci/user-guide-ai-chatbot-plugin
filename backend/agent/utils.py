@@ -2,7 +2,15 @@ from langchain_core.documents import Document
 from qdrant_client.conversions.common_types import Record
 from difflib import SequenceMatcher
 from typing import List, Dict, Any
+from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool
+from urllib.parse import quote
+import re
+
+CONTEXT_CHUNK_SEPARATOR = "===CR==="
+CODE_BLOCK_PLACEHOLDER_PATTERN = r"\[\[CODE_BLOCK_(\d+)\]\]"
+
+MAX_QUOTE_WORDS = 12
 
 
 def format_tools_for_prompt(tools: list[BaseTool]) -> str:
@@ -65,6 +73,94 @@ def qdrant_record_to_langchain_doc(records: list[Record]) -> list[Document]:
     return docs
 
 
+def get_quote(text: str) -> str | None:
+    """
+    Returns a few words of a chunk that stand next to each other on the page too.
+    Each line of a chunk is one piece of text on the page, so take the longest one.
+    """
+    text = text.split(CONTEXT_CHUNK_SEPARATOR, 1)[-1]
+    lines = re.sub(CODE_BLOCK_PLACEHOLDER_PATTERN, "\n", text).splitlines()
+    words = max((line.split() for line in lines), key=len, default=[])
+    return " ".join(words[:MAX_QUOTE_WORDS]) if len(words) >= 3 else None
+
+
+def get_document_source(chunk: Document) -> dict[str, str | None] | None:
+    """
+    Returns the title, link, and kind of the page a chunk was taken from, plus a
+    quote that marks the place on docs pages. The quote is None when the link
+    opens the plain page or already points to the right place.
+    """
+    page = chunk.metadata
+    title = page.get("title")
+    quote_on_page = None
+
+    if isinstance(page.get("plugin_name"), str) and page["plugin_name"].strip():
+        title = page["plugin_name"].strip()
+        url = f"https://plugins.jenkins.io/{title}/"
+        kind = "plugin"
+    elif isinstance(page.get("path"), str) and page["path"].strip("/"):
+        path = page["path"].lstrip("/")
+        url = f"https://www.jenkins.io/{path}"
+        quote_on_page = get_quote(chunk.page_content)
+        kind = "docs"
+        if not title or title == "Untitled":
+            title = path.strip("/")
+    elif (
+        isinstance(page.get("post_id"), str)
+        and page["post_id"]
+        and isinstance(page.get("reply_id"), str)
+        and page["reply_id"]
+    ):
+        # Reddit ids have a type in front, e.g. t3_ for a post
+        post, reply = (page[key].split("_")[-1] for key in ("post_id", "reply_id"))
+        url = f"https://www.reddit.com/comments/{post}/_/{reply}/"
+        kind = "reddit"
+    elif (
+        isinstance(page.get("url"), str)
+        and page["url"].startswith("/")
+        and not page["url"].startswith("//")
+    ):
+        url = f"https://community.jenkins.io{page['url']}"
+        kind = "forum"
+    else:
+        return None
+
+    return {"title": title or url, "url": url, "kind": kind, "quote": quote_on_page}
+
+
+def get_answer_sources(messages: list[BaseMessage]) -> list[dict[str, str]]:
+    """
+    Returns the title, link, and kind of each page the searches for the last
+    question found. Pass the messages the model is given, so that a search
+    result that no longer fits in the prompt is not listed.
+    """
+    last_question = max(
+        (i for i, m in enumerate(messages) if isinstance(m, HumanMessage)), default=-1
+    )
+    quotes: dict[tuple[str, str, str | None], list[str]] = {}
+
+    for message in messages[last_question + 1 :]:
+        if isinstance(message, ToolMessage):
+            for source in message.artifact or []:
+                page = (source["title"], source["url"], source.get("kind"))
+                page_quotes = quotes.setdefault(page, [])
+                if source.get("quote") and source["quote"] not in page_quotes:
+                    page_quotes.append(source["quote"])
+
+    sources = []
+    for (title, url, kind), page_quotes in quotes.items():
+        # A text fragment makes the browser scroll to the quotes and highlight them.
+        # Without a match the page just opens at the top.
+        fragment = "&".join(
+            "text=" + quote(q, safe="").replace("-", "%2D") for q in page_quotes
+        )
+        entry = {"title": title, "url": url + (f"#:~:{fragment}" if fragment else "")}
+        if kind:
+            entry["kind"] = kind
+        sources.append(entry)
+    return sources
+
+
 def remove_chunk_overlap(chunks: list[str]) -> str:
     """Join a chunk list removing the duplicated parts at the ends."""
     if not chunks:
@@ -93,8 +189,6 @@ def remove_chunk_overlap(chunks: list[str]) -> str:
 
 def remove_chunk_context(chunks: list[Document]) -> list[Document]:
     """Remove context from each chunks (Contextual Retrieval)"""
-
-    CONTEXT_CHUNK_SEPARATOR = "===CR==="
 
     for c in chunks:
         c.page_content = c.page_content.split(CONTEXT_CHUNK_SEPARATOR, 1)[-1]

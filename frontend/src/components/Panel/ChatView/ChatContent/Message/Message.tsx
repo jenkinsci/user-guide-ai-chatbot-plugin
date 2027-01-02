@@ -7,6 +7,7 @@ import removeMd from "remove-markdown";
 import CodeBlock from "./CodeBlock";
 import { splitMessage } from "./splitMessage";
 import { copyText } from "./copyText";
+import Sources from "./Sources";
 
 interface QuestionMessageProps {
   message: QuestionEntity;
@@ -122,6 +123,7 @@ export default function Message({
                   <Box key={index}>{removeMd(piece.content)}</Box>
                 ),
               )}
+          {!isUser && <Sources sources={message.sources} />}
         </Box>
       )}
 

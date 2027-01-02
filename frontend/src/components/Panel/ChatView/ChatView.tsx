@@ -4,6 +4,7 @@ import ChatContent from "./ChatContent/ChatContent";
 import ChatFooter from "./ChatFooter/ChatFooter";
 import { apiCall } from "../../../api/api";
 import {
+  type AnswerSource,
   ChatEntity,
   QAPairEntity,
   QuestionEntity,
@@ -56,7 +57,12 @@ export default function ChatView({
               chat_id: number;
               created_at: string;
               question: { id: number; content: string; created_at: string };
-              answer?: { id: number; content: string; created_at: string };
+              answer?: {
+                id: number;
+                content: string;
+                created_at: string;
+                sources?: AnswerSource[] | null;
+              };
             }) => new QAPairEntity(el),
           )
           .reverse();
@@ -216,6 +222,11 @@ export default function ChatView({
               }
 
               const newContent: string = data["content"] || "";
+              const sources: AnswerSource[] | undefined = Array.isArray(
+                data["sources"],
+              )
+                ? data["sources"]
+                : undefined;
 
               setMessages((prev) => {
                 const updatedMessages = [...prev];
@@ -234,6 +245,7 @@ export default function ChatView({
                   ? {
                       ...oldMessage.answer,
                       content: oldMessage.answer.content + newContent,
+                      sources: sources ?? oldMessage.answer.sources,
                     }
                   : undefined;
 
