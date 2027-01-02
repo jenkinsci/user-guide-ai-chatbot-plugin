@@ -58,6 +58,17 @@ async def find_rollback_point(
         return None
 
     parent = turn_start.parent_config
+    if parent is not None and await checkpointer.aget_tuple(parent) is None:
+        # The turn's first checkpoint could not be saved, but later ones were. The
+        # state before the turn is then the newest checkpoint older than the lost one.
+        parent = None
+        async for checkpoint in checkpointer.alist(
+            {"configurable": {"thread_id": str(chat_id), "checkpoint_ns": ""}},
+            before=turn_start.parent_config,
+            limit=1,
+        ):
+            parent = checkpoint.config
+
     return Rollback(parent["configurable"]["checkpoint_id"] if parent else None)
 
 

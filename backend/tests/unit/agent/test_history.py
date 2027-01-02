@@ -1,3 +1,4 @@
+import pytest
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
@@ -294,3 +295,35 @@ async def test_retry_failed_turn_with_same_question_as_legacy_turn_keeps_memory(
 
     assert rollback is None
     assert await history(app) == ["hello", "echo: hello"]
+
+
+class FailsFirstSave(MemorySaver):
+    """Loses the first checkpoint of a turn, like a short database outage."""
+
+    fail_next = False
+
+    async def aput(self, *args, **kwargs):
+        if self.fail_next:
+            self.fail_next = False
+            raise ConnectionError("database outage")
+        return await super().aput(*args, **kwargs)
+
+
+@pytest.mark.parametrize("earlier_turns", [[], ["first", "second"]])
+async def test_retry_a_turn_whose_first_checkpoint_was_not_saved(earlier_turns):
+    checkpointer = FailsFirstSave()
+    app = build_app(checkpointer)
+    for qa_pair_id, text in enumerate(earlier_turns, start=1):
+        await run_turn(app, checkpointer, text, qa_pair_id)
+    before = await history(app)
+    checkpointer.fail_next = True
+    with pytest.raises(ConnectionError):
+        await run_turn(app, checkpointer, "third", qa_pair_id=3)
+    assert "third" in await history(app)
+
+    rollback = await find_rollback_point(checkpointer, CHAT_ID, qa_pair_id=3)
+    await rewind_memory(checkpointer, CHAT_ID, rollback)
+    assert await history(app) == before
+
+    await run_turn(app, checkpointer, "third again", qa_pair_id=4, rollback=rollback)
+    assert await history(app) == [*before, "third again", "echo: third again"]
